@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">FILE TRANSFER</string>
+    <!-- Set your Firebase / Google Cloud OAuth 2.0 Web Client ID for verified Play Services One-Tap -->
+    <string name="default_web_client_id" translatable="false"></string>
+</resources>

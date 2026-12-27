@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en" class="bs-overlay-page">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bubble Share Overlay</title>
+  <link rel="stylesheet" href="/css/bubble-share.css" />
+  <script src="/js/config.js"></script>
+</head>
+<body>
+  <script type="module">
+    import { BubbleReceiverOverlay } from '/js/bubble-overlay.js';
+
+    const bridge = window.desktopApi || window.__BUBBLE_BRIDGE__ || null;
+    const isDesktopOverlay = new URLSearchParams(window.location.search).get('mode') === 'desktop-overlay';
+
+    const overlay = new BubbleReceiverOverlay({
+      mountTarget: document.body,
+      desktopMode: isDesktopOverlay,
+      onInteractiveChange: (active) => {
+        if (bridge?.setOverlayInteractive) {
+          bridge.setOverlayInteractive(Boolean(active));
+        }
+      },
+      onOpenFolder: () => {
+        if (bridge?.openDownloadsFolder) bridge.openDownloadsFolder();
+      },
+      onSave: (item) => {
+        if (bridge?.openDownloadsFolder && item.autoSaved) {
+          bridge.openDownloadsFolder();
+        }
+      },
+      onDragPillOut: (item) => {
+        if (bridge?.startFileDrag && item) {
+          bridge.startFileDrag({ fileId: item.fileId || '', name: item.name || '' });
+        }
+      }
+    });
+
+    function handleBubbleEvent(payload) {
+      if (!payload || !payload.type) return;
+      switch (payload.type) {
+        case 'bubble:drag-hover':
+          overlay.showDragHover(payload);
+          break;
+        case 'bubble:drag-cancel':
+          overlay.hideDragHover();
+          break;
+        case 'bubble:drop-commit':
+          overlay.startTransfer(payload);
+          break;
+        case 'bubble:progress':
+          overlay.updateProgress(payload);
+          break;
+        case 'bubble:completed':
+          overlay.showCompleted(payload);
+          break;
+        case 'bubble:dismiss':
+          overlay.dismiss();
+          break;
+        case 'bubble:perf-mode':
+          overlay.setPerformanceMode(Boolean(payload.enabled));
+          break;
+      }
+    }
+
+    if (bridge?.onBubbleEvent) {
+      bridge.onBubbleEvent(handleBubbleEvent);
+    }
+    window.addEventListener('message', (event) => {
+      if (event.origin && event.origin !== window.location.origin) return;
+      handleBubbleEvent(event.data);
+    });
+    window.__bubbleOverlay = overlay;
+  </script>
+</body>
+</html>

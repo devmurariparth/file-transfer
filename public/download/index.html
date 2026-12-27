@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#2563EB" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="FILE TRANSFER" />
+  <title>Download FILE TRANSFER — Android, Windows &amp; iOS</title>
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('ft_theme') ||
+          (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        document.documentElement.setAttribute('data-theme', t === 'dark' ? 'dark' : 'light');
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Noto+Sans+Gujarati:wght@400;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/css/download.css" />
+</head>
+<body>
+  <div class="dl-ambient" aria-hidden="true">
+    <div class="dl-orb dl-orb-1"></div>
+    <div class="dl-orb dl-orb-2"></div>
+    <div class="dl-orb dl-orb-3"></div>
+  </div>
+
+  <div class="dl-shell">
+    <header class="dl-nav">
+      <a href="/" class="dl-brand">
+        <img src="/apple-touch-icon.png" alt="FILE TRANSFER logo" />
+        <span>FILE TRANSFER</span>
+      </a>
+      <div class="dl-nav-actions">
+        <a href="/" class="dl-pill-link">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 12h14M13 5l7 7-7 7" />
+          </svg>
+          <span>Open Web App</span>
+        </a>
+        <button type="button" class="dl-icon-btn" id="dl-theme-toggle" aria-label="Toggle Light/Dark theme">
+          <svg class="dl-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+          </svg>
+          <svg class="dl-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Smart OS Auto-Detect Hero Card -->
+    <section class="dl-glass dl-hero" aria-live="polite">
+      <div>
+        <div class="dl-hero-app">
+          <img class="dl-hero-icon" src="/apple-touch-icon.png" alt="FILE TRANSFER app icon" />
+          <div>
+            <div class="dl-badge-row">
+              <span class="dl-badge" id="dl-os-badge">Detecting device...</span>
+              <span class="dl-badge dl-badge--green" id="dl-version-badge">Checking latest release...</span>
+            </div>
+            <h1 id="dl-hero-title">Get FILE TRANSFER</h1>
+          </div>
+        </div>
+
+        <p class="dl-hero-desc" id="dl-hero-desc">
+          Send multi-GB videos, photos, and folders across Android, Windows, iPhone, and macOS with Bubble Share Liquid Glass UX and encrypted WebRTC P2P transfers.
+        </p>
+
+        <div class="dl-cta-row">
+          <a href="/" class="dl-btn dl-btn--primary" id="dl-primary-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span id="dl-primary-label">Open Web App</span>
+          </a>
+
+          <a href="/" class="dl-btn dl-btn--secondary" id="dl-secondary-btn">
+            <span id="dl-secondary-label">Open Web App</span>
+          </a>
+        </div>
+
+        <p class="dl-meta-note" id="dl-meta-note">Checking latest GitHub release...</p>
+      </div>
+
+      <div class="dl-qr-panel">
+        <div class="dl-qr-wrap" id="dl-qr" aria-label="QR code to open this download page on your phone"></div>
+        <div>
+          <strong>Scan on Your Phone</strong>
+          <span>Point your Android or iPhone camera here to open this exact download page.</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- All Platforms Section -->
+    <div class="dl-section-head" id="all-platforms">
+      <h2>All Platforms</h2>
+      <span>Grab an installer for another device</span>
+    </div>
+
+    <section class="dl-grid">
+      <article class="dl-glass dl-card" id="card-android">
+        <div class="dl-card-top">
+          <div class="dl-card-icon dl-card-icon--green" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="5" y="7" width="14" height="12" rx="3" />
+              <path d="M8 7l-1.5-2.5M16 7l1.5-2.5" />
+              <circle cx="9.5" cy="11.5" r="0.8" fill="currentColor" />
+              <circle cx="14.5" cy="11.5" r="0.8" fill="currentColor" />
+            </svg>
+          </div>
+          <span class="dl-size-pill" id="card-android-size">APK</span>
+        </div>
+        <h3>Android APK</h3>
+        <p>Native Android app with AirDrop-style nearby discovery, Photos Share Sheet integration, and background P2P transfers.</p>
+        <a href="/" class="dl-btn dl-btn--secondary dl-card-btn" id="card-android-btn">Download APK</a>
+      </article>
+
+      <article class="dl-glass dl-card" id="card-windows">
+        <div class="dl-card-top">
+          <div class="dl-card-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="13" rx="2" />
+              <path d="M8 21h8M12 17v4" />
+            </svg>
+          </div>
+          <span class="dl-size-pill" id="card-windows-size">EXE</span>
+        </div>
+        <h3>Windows Desktop .exe</h3>
+        <p>Lightweight desktop installer with transparent always-on-top Bubble Share overlay and instant Explorer folder open.</p>
+        <a href="/" class="dl-btn dl-btn--secondary dl-card-btn" id="card-windows-btn">Download .exe</a>
+      </article>
+
+      <article class="dl-glass dl-card" id="card-ios">
+        <div class="dl-card-top">
+          <div class="dl-card-icon dl-card-icon--violet" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="6" y="2" width="12" height="20" rx="3" />
+              <line x1="12" y1="18" x2="12.01" y2="18" />
+            </svg>
+          </div>
+          <span class="dl-size-pill">PWA</span>
+        </div>
+        <h3>iOS / Web PWA</h3>
+        <p>Zero-install Safari Home Screen app for iPhone and iPad with full-screen Liquid Glass UI and instant WebRTC transfers.</p>
+        <button type="button" class="dl-btn dl-btn--secondary dl-card-btn" id="card-ios-btn">How to Install</button>
+      </article>
+    </section>
+  </div>
+
+  <!-- Animated 2-Step iOS Safari Install Modal -->
+  <div class="dl-modal-backdrop" id="ios-install-modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="ios-modal-title">
+    <div class="dl-glass dl-modal">
+      <div class="dl-modal-head">
+        <h3 id="ios-modal-title">Install on iPhone / iPad</h3>
+        <button type="button" class="dl-icon-btn" id="ios-modal-close" aria-label="Close install instructions">×</button>
+      </div>
+      <p style="margin: 0; font-size: 13.5px; color: var(--dl-muted);">
+        Add FILE TRANSFER to your Home Screen directly from Safari in two quick taps:
+      </p>
+
+      <div class="dl-steps">
+        <div class="dl-step">
+          <span class="dl-step-num">1</span>
+          <div class="dl-step-body">
+            <strong>Tap Safari's Share icon</strong>
+            <span>Look for the square with an upward arrow at the bottom toolbar.</span>
+          </div>
+          <span class="dl-step-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
+              <polyline points="16 6 12 2 8 6" />
+              <line x1="12" y1="2" x2="12" y2="15" />
+            </svg>
+          </span>
+        </div>
+
+        <div class="dl-step">
+          <span class="dl-step-num">2</span>
+          <div class="dl-step-body">
+            <strong>Tap &ldquo;Add to Home Screen&rdquo;</strong>
+            <span>Scroll down the share sheet, select it, and confirm with <strong>Add</strong>.</span>
+          </div>
+          <span class="dl-step-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="4" />
+              <line x1="12" y1="8" x2="12" y2="16" />
+              <line x1="8" y1="12" x2="16" y2="12" />
+            </svg>
+          </span>
+        </div>
+      </div>
+
+      <div class="dl-modal-foot">
+        <a href="/" class="dl-btn dl-btn--primary">Continue in Browser</a>
+      </div>
+    </div>
+  </div>
+
+  <script src="/vendor/qrcode.js"></script>
+  <script src="/js/config.js"></script>
+  <script type="module" src="/js/download.js"></script>
+</body>
+</html>

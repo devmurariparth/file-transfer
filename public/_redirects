@@ -1,0 +1,5 @@
+# Cloudflare Pages clean routing and SPA fallback
+/download /download/index.html 200
+/download/ /download/index.html 200
+/bubble-overlay /bubble-overlay.html 200
+/* /index.html 200

@@ -1,0 +1,36 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+src-tauri/target/
+*.log
+npm-debug.log*
+
+# Secrets & environment
+.env
+.env.*
+!.env.example
+
+# Android Gradle & signing secrets
+.gradle/
+.kotlin/
+build/
+app/build/
+file-transfer-android/.gradle/
+file-transfer-android/.kotlin/
+file-transfer-android/build/
+file-transfer-android/app/build/
+**/local.properties
+**/keystore.properties
+**/*.jks
+**/*.keystore
+
+# Packaged installers
+*.apk
+*.aab
+*.exe
+*.msi
+*.dmg
+
+# OS files
+.DS_Store
+Thumbs.db

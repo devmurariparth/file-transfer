@@ -1,0 +1,27 @@
+{
+  "name": "file-transfer-gujarati",
+  "version": "1.0.0",
+  "description": "ફાઇલ ટ્રાન્સફર - Fast cross-device, long-distance P2P & streaming relay web app for transferring multi-GB files with a 6-digit code.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "build": "node scripts/build-pages.js",
+    "test": "node --test test/*.test.js",
+    "tauri:dev": "npx --yes @tauri-apps/cli@2 dev",
+    "tauri:build": "npx --yes @tauri-apps/cli@2 build --bundles nsis"
+  },
+  "keywords": [
+    "file-transfer",
+    "webrtc",
+    "p2p",
+    "large-files",
+    "gujarati"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.21.2",
+    "qrcode-generator": "^1.4.4",
+    "ws": "^8.18.0"
+  }
+}

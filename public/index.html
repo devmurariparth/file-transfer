@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="gu" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#2563EB" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="FILE TRANSFER" />
+  <title>FILE TRANSFER</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Noto+Sans+Gujarati:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/css/styles.css" />
+  <link rel="stylesheet" href="/css/bubble-share.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sticky Header -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a href="/" class="brand" id="brand-home-link">
+          <span class="brand-icon" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none">
+              <rect width="32" height="32" rx="9" fill="currentColor" class="brand-bg" />
+              <path d="M8.5 12.5H22.5L18.5 8.5" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M23.5 19.5H9.5L13.5 23.5" stroke="#BFDBFE" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          <span class="brand-text">
+            <strong data-i18n="appName">FILE TRANSFER</strong>
+            <small data-i18n="appTagline">ઝડપી • સુરક્ષિત • Windows • macOS • iOS • Android</small>
+          </span>
+        </a>
+
+        <div class="topbar-controls">
+          <a href="/download" class="get-app-pill" id="btn-get-app" title="Download Android, Windows, or iOS App">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span>Get App</span>
+          </a>
+          <button type="button" class="btn btn-primary btn-sm hidden" id="btn-install-pwa" data-i18n="installBtn">
+            Install App
+          </button>
+          <div class="server-pill" id="server-pill">
+            <span class="status-dot" id="server-dot"></span>
+            <span id="server-label">સર્વર સાથે જોડાય છે...</span>
+          </div>
+
+          <button type="button" class="lang-toggle" id="lang-toggle" aria-label="Switch language">
+            <span id="lang-toggle-label">EN</span>
+          </button>
+
+          <button type="button" class="icon-btn" id="theme-toggle" aria-label="Toggle theme">
+            <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+            </svg>
+            <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Non-HTTPS Warning (hidden when secure context) -->
+    <div class="http-banner hidden" id="http-banner" role="alert">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+        <line x1="12" y1="9" x2="12" y2="13" />
+        <line x1="12" y1="17" x2="12.01" y2="17" />
+      </svg>
+      <span data-i18n="httpWarning">નોંધ: અત્યારે સાદા HTTP IP પર ખૂલેલું છે...</span>
+    </div>
+
+    <!-- Main Container -->
+    <main class="main-wrap">
+      <!-- ==================== VIEW 1: HOME ==================== -->
+      <section id="view-home" class="view active">
+        <div class="hero">
+          <div class="hero-badge">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+            </svg>
+            <span data-i18n="heroBadge">500–600 કિમી દૂર પણ સીધું અને ઝડપી ટ્રાન્સફર</span>
+          </div>
+          <h1 class="hero-title" data-i18n="heroTitle">ગમે તેટલી મોટી ફાઇલ મોકલો — કોઈપણ ડિવાઇસમાં</h1>
+          <p class="hero-sub" data-i18n="heroSubtitle">
+            Android, iPhone, MacBook કે Windows લેપટોપ — બસ 6-અંકનો કોડ શેર કરો અને 10 GB, 12 GB કે તેથી મોટા વિડિયો, ફોટા અને ફાઇલો ઝડપથી ટ્રાન્સફર કરો.
+          </p>
+          <div class="hero-pills">
+            <span class="pill" data-i18n="pillUnlimited">10 GB – 50 GB+ સપોર્ટ</span>
+            <span class="pill" data-i18n="pillCrossPlatform">Android • iOS • Mac • PC</span>
+            <span class="pill" data-i18n="pillPrivate">ડાયરેક્ટ P2P & એન્ક્રિપ્ટેડ</span>
+            <span class="pill" data-i18n="pillFast">ફુલ નેટવર્ક સ્પીડ</span>
+          </div>
+        </div>
+
+        <!-- Primary Dual Action Cards -->
+        <div class="action-grid">
+          <!-- Send Card -->
+          <div class="card action-card card-send" id="home-send-card">
+            <div class="card-header-row">
+              <div class="card-icon icon-blue" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="17 8 12 3 7 8" />
+                  <line x1="12" y1="3" x2="12" y2="15" />
+                </svg>
+              </div>
+              <div>
+                <h2 data-i18n="sendCardTitle">ફાઇલ મોકલો</h2>
+                <p data-i18n="sendCardDesc">કોડ બનાવો અને સામેવાળાને આપો. તેઓ કોડ નાખશે એટલે તરત જ કનેક્ટ થઈ જશે.</p>
+              </div>
+            </div>
+
+            <button type="button" class="btn btn-primary btn-lg btn-full" id="btn-create-code">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="3" />
+                <path d="M8 12h8M12 8v8" />
+              </svg>
+              <span data-i18n="createCodeBtn">કોડ બનાવો (ફાઇલ મોકલો)</span>
+            </button>
+
+            <label class="mini-dropzone" id="home-dropzone" for="home-file-input">
+              <input type="file" id="home-file-input" multiple class="sr-only" />
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="12" y1="18" x2="12" y2="12" />
+                <line x1="9" y1="15" x2="15" y2="15" />
+              </svg>
+              <span data-i18n="quickDropHint">અથવા સીધી ફાઇલો પસંદ કરીને કોડ બનાવો</span>
+            </label>
+          </div>
+
+          <!-- Receive Card -->
+          <div class="card action-card card-receive">
+            <div class="card-header-row">
+              <div class="card-icon icon-emerald" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" y1="15" x2="12" y2="3" />
+                </svg>
+              </div>
+              <div>
+                <h2 data-i18n="receiveCardTitle">ફાઇલ મેળવો</h2>
+                <p data-i18n="receiveCardDesc">સામેવાળાએ આપેલો 6-અંકનો કોડ અહીં નાખીને સીધા કનેક્ટ થાઓ.</p>
+              </div>
+            </div>
+
+            <form id="join-form" class="join-form" novalidate>
+              <label class="sr-only" for="otp-0" data-i18n="codePlaceholder">6-અંકનો કોડ નાખો</label>
+              <div class="otp-row" id="otp-row" role="group" aria-label="6-digit pairing code">
+                <input class="otp-box" id="otp-0" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="one-time-code" aria-label="Digit 1" />
+                <input class="otp-box" id="otp-1" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" aria-label="Digit 2" />
+                <input class="otp-box" id="otp-2" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" aria-label="Digit 3" />
+                <span class="otp-dash" aria-hidden="true">-</span>
+                <input class="otp-box" id="otp-3" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" aria-label="Digit 4" />
+                <input class="otp-box" id="otp-4" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" aria-label="Digit 5" />
+                <input class="otp-box" id="otp-5" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" aria-label="Digit 6" />
+              </div>
+
+              <p class="form-error hidden" id="join-error" role="alert"></p>
+
+              <button type="submit" class="btn btn-emerald btn-lg btn-full" id="btn-join-code">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                  <path d="M5 12h14M13 5l7 7-7 7" />
+                </svg>
+                <span id="btn-join-label" data-i18n="connectBtn">જોડાઓ (Connect)</span>
+              </button>
+            </form>
+          </div>
+        </div>
+
+        <!-- Features Grid -->
+        <div class="features-section">
+          <h3 class="section-heading" data-i18n="howTitle">આ કેવી રીતે આટલું ઝડપી અને સુરક્ષિત છે?</h3>
+          <div class="features-grid">
+            <article class="feature-card">
+              <div class="feature-icon icon-blue">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="10" />
+                  <path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+                </svg>
+              </div>
+              <h4 data-i18n="feat1Title">500–600 કિમી દૂર પણ સુપરફાસ્ટ</h4>
+              <p data-i18n="feat1Desc"></p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon icon-amber">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <ellipse cx="12" cy="5" rx="9" ry="3" />
+                  <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
+                  <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
+                </svg>
+              </div>
+              <h4 data-i18n="feat2Title">10 GB – 12 GB+ ડિસ્ક સ્ટ્રીમિંગ</h4>
+              <p data-i18n="feat2Desc"></p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon icon-emerald">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                  <polyline points="9 12 11 14 15 10" />
+                </svg>
+              </div>
+              <h4 data-i18n="feat3Title">બ્લોક થાય તો પણ ઓટો-રિલે</h4>
+              <p data-i18n="feat3Desc"></p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon icon-sky">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="2" y="3" width="20" height="14" rx="2" />
+                  <line x1="8" y1="21" x2="16" y2="21" />
+                  <line x1="12" y1="17" x2="12" y2="21" />
+                </svg>
+              </div>
+              <h4 data-i18n="feat4Title">Windows, macOS, iOS અને Android</h4>
+              <p data-i18n="feat4Desc"></p>
+            </article>
+          </div>
+        </div>
+
+        <!-- Cross-Platform Apps & Downloads Section -->
+        <div class="platforms-section">
+          <h3 class="section-heading" data-i18n="platformsTitle">દરેક ડિવાઇસ માટે ડાઉનલોડ અને ઇન્સ્ટોલ કરો</h3>
+          <p class="platforms-sub" data-i18n="platformsSub"></p>
+          <div class="platforms-grid">
+            <article class="platform-card">
+              <div class="platform-head">
+                <span class="platform-badge icon-blue">Windows</span>
+              </div>
+              <p data-i18n="winInstallDesc"></p>
+              <button type="button" class="btn btn-secondary btn-sm btn-full btn-platform-install hidden" data-i18n="installBtn">Install App</button>
+            </article>
+
+            <article class="platform-card">
+              <div class="platform-head">
+                <span class="platform-badge icon-sky">macOS</span>
+              </div>
+              <p data-i18n="macInstallDesc"></p>
+              <button type="button" class="btn btn-secondary btn-sm btn-full btn-platform-install hidden" data-i18n="installBtn">Install App</button>
+            </article>
+
+            <article class="platform-card">
+              <div class="platform-head">
+                <span class="platform-badge icon-amber">iOS (iPhone/iPad)</span>
+              </div>
+              <p data-i18n="iosInstallDesc"></p>
+            </article>
+
+            <article class="platform-card">
+              <div class="platform-head">
+                <span class="platform-badge icon-emerald">Android</span>
+              </div>
+              <p data-i18n="androidInstallDesc"></p>
+              <a class="btn btn-emerald btn-sm btn-full hidden" id="btn-download-apk" href="/downloads/file-transfer.apk" download data-i18n="downloadApkBtn">
+                Download Android APK
+              </a>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 2: WAITING FOR PEER ==================== -->
+      <section id="view-waiting" class="view">
+        <div class="card waiting-card">
+          <div class="pulse-ring" aria-hidden="true">
+            <div class="pulse-core">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M5 12.55a11 11 0 0 1 14.08 0" />
+                <path d="M1.42 9a16 16 0 0 1 21.16 0" />
+                <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
+                <line x1="12" y1="20" x2="12.01" y2="20" />
+              </svg>
+            </div>
+          </div>
+
+          <h2 class="waiting-title" data-i18n="waitingTitle">સામેવાળાના જોડાવાની રાહ જુએ છે...</h2>
+          <p class="waiting-sub" data-i18n="waitingSubtitle">નીચેનો 6-અંકનો કોડ સામેવાળાને કોલ કે WhatsApp પર આપો:</p>
+
+          <div class="code-showcase" id="waiting-code-display">000 000</div>
+
+          <div class="share-actions">
+            <button type="button" class="btn btn-primary" id="btn-copy-code">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <rect x="9" y="9" width="13" height="13" rx="2" />
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+              </svg>
+              <span id="copy-code-label" data-i18n="copyCode">કોડ કોપી કરો</span>
+            </button>
+
+            <button type="button" class="btn btn-secondary" id="btn-copy-link">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+              </svg>
+              <span id="copy-link-label" data-i18n="copyLink">લિંક કોપી કરો</span>
+            </button>
+
+            <a class="btn btn-whatsapp" id="btn-whatsapp-share" target="_blank" rel="noopener noreferrer">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+              </svg>
+              <span data-i18n="shareWhatsapp">WhatsApp પર મોકલો</span>
+            </a>
+          </div>
+
+          <div class="waiting-bottom-grid">
+            <div class="qr-box">
+              <div id="qr-container" class="qr-svg-wrap" aria-label="QR Code"></div>
+              <span class="qr-caption" data-i18n="qrHint">નજીક હોય તો QR કોડ સ્કેન કરો</span>
+            </div>
+
+            <div class="prequeue-box">
+              <label class="prequeue-drop" for="waiting-file-input">
+                <input type="file" id="waiting-file-input" multiple class="sr-only" />
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="17 8 12 3 7 8" />
+                  <line x1="12" y1="3" x2="12" y2="15" />
+                </svg>
+                <strong data-i18n="pickFilesBtn">ફાઇલો / વિડિયો પસંદ કરો</strong>
+                <span id="prequeue-summary" class="prequeue-summary"></span>
+              </label>
+            </div>
+          </div>
+
+          <button type="button" class="btn btn-ghost danger-text" id="btn-cancel-waiting" data-i18n="cancelSession">
+            સેશન બંધ કરો
+          </button>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 3: CONNECTED TRANSFER WORKSPACE ==================== -->
+      <section id="view-transfer" class="view">
+        <!-- Connection Status Strip -->
+        <div class="card peer-bar">
+          <div class="peer-left">
+            <div class="peer-avatar" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="5" y="2" width="14" height="20" rx="2" />
+                <line x1="12" y1="18" x2="12.01" y2="18" />
+              </svg>
+            </div>
+            <div>
+              <div class="peer-title-row">
+                <strong id="peer-device-name">Connected Device</strong>
+                <span class="code-chip" id="active-room-chip">000 000</span>
+              </div>
+              <div class="peer-meta-row">
+                <span class="transport-badge connecting" id="transport-badge">
+                  <span class="badge-dot"></span>
+                  <span id="transport-label" data-i18n="transportConnecting">ડાયરેક્ટ કનેક્શન ગોઠવાય છે...</span>
+                </span>
+                <span class="meta-pill hidden" id="ping-pill">32 ms</span>
+                <span class="meta-pill wake-pill hidden" id="wakelock-pill" data-i18n="wakeLockOn">સ્ક્રીન ચાલુ રહેશે</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="peer-actions">
+            <button type="button" class="btn btn-secondary btn-sm hidden" id="btn-force-relay" data-i18n="switchRelayBtn">
+              રિલે મોડ વાપરો
+            </button>
+            <button type="button" class="btn btn-outline-danger btn-sm" id="btn-disconnect" data-i18n="disconnectBtn">
+              ડિસ્કનેક્ટ
+            </button>
+          </div>
+        </div>
+
+        <!-- Incoming Batch Offer Banner -->
+        <div class="card incoming-card hidden" id="incoming-offer-card" role="region" aria-live="polite">
+          <div class="incoming-top">
+            <div class="card-icon icon-emerald" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+            </div>
+            <div class="incoming-info">
+              <h3 data-i18n="incomingPromptTitle">નવી ફાઇલો આવવા તૈયાર છે</h3>
+              <p id="incoming-offer-summary" class="incoming-summary"></p>
+              <ul id="incoming-offer-list" class="incoming-preview-list"></ul>
+            </div>
+          </div>
+          <div class="incoming-actions">
+            <button type="button" class="btn btn-emerald" id="btn-accept-offer" data-i18n="acceptSaveBtn">
+              સ્વીકારો અને ડાઉનલોડ શરૂ કરો
+            </button>
+            <button type="button" class="btn btn-secondary hidden" id="btn-accept-folder" data-i18n="acceptFolderBtn">
+              ફોલ્ડર પસંદ કરીને સેવ કરો
+            </button>
+            <button type="button" class="btn btn-ghost danger-text" id="btn-decline-offer" data-i18n="declineBtn">
+              ના પાડો
+            </button>
+          </div>
+        </div>
+
+        <!-- Bubble Share Liquid Glass Edge-Drag Studio -->
+        <div id="bubble-share-mount"></div>
+
+        <div class="workspace-grid">
+          <!-- Left Column: Send Dropzone + Save Engine -->
+          <div class="workspace-side">
+            <div class="card dropzone-card" id="workspace-dropzone">
+              <input type="file" id="workspace-file-input" multiple class="sr-only" />
+              <input type="file" id="workspace-folder-input" webkitdirectory multiple class="sr-only" />
+
+              <div class="drop-visual" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="17 8 12 3 7 8" />
+                  <line x1="12" y1="3" x2="12" y2="15" />
+                </svg>
+              </div>
+              <h3 data-i18n="dropzoneTitle">ફાઇલો, વિડિયો કે ફોટા અહીં મૂકો</h3>
+              <p data-i18n="dropzoneSub">10 GB, 12 GB કે ગમે તેવડી ફાઇલ • મલ્ટિ-ફાઇલ સપોર્ટ</p>
+
+              <div class="drop-btn-row">
+                <button type="button" class="btn btn-primary" id="btn-pick-files">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                    <polyline points="14 2 14 8 20 8" />
+                    <line x1="12" y1="18" x2="12" y2="12" />
+                    <line x1="9" y1="15" x2="15" y2="15" />
+                  </svg>
+                  <span data-i18n="pickFilesBtn">ફાઇલો / વિડિયો પસંદ કરો</span>
+                </button>
+                <button type="button" class="btn btn-secondary hidden" id="btn-pick-folder">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                  </svg>
+                  <span data-i18n="pickFolderBtn">ફોલ્ડર પસંદ કરો</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Storage & Auto-Save Panel -->
+            <div class="card storage-card">
+              <div class="storage-head">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <ellipse cx="12" cy="5" rx="9" ry="3" />
+                  <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
+                  <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
+                </svg>
+                <strong data-i18n="saveFolderCardTitle">ઝડપી ઓટો-સેવ (મોટી ફાઇલો માટે)</strong>
+              </div>
+              <p class="storage-engine-status" id="storage-engine-label" data-i18n="saveEngineSW">
+                સ્ટ્રીમિંગ ડિસ્ક સેવ તૈયાર છે
+              </p>
+
+              <div class="storage-controls">
+                <button type="button" class="btn btn-secondary btn-sm hidden" id="btn-choose-save-dir" data-i18n="saveFolderBtn">
+                  સેવ ફોલ્ડર પસંદ કરો
+                </button>
+                <span class="folder-name-pill hidden" id="save-dir-pill"></span>
+              </div>
+
+              <label class="toggle-row" for="auto-accept-toggle">
+                <input type="checkbox" id="auto-accept-toggle" />
+                <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                <span data-i18n="autoAcceptLabel">આવતી ફાઇલો ઓટો-સ્વીકારો</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Right Column: Telemetry + Queue -->
+          <div class="workspace-main">
+            <!-- Telemetry Card -->
+            <div class="card telemetry-card hidden" id="telemetry-card">
+              <div class="telemetry-stats">
+                <div class="stat-block">
+                  <span class="stat-label" data-i18n="telemetrySpeed">ઝડપ (Speed)</span>
+                  <div class="stat-value-row">
+                    <strong class="stat-value mono" id="stat-speed">0 MB/s</strong>
+                    <span class="mbps-pill mono" id="stat-mbps">0 Mbps</span>
+                  </div>
+                </div>
+                <div class="stat-block">
+                  <span class="stat-label" data-i18n="telemetryTransferred">ટ્રાન્સફર થયેલ</span>
+                  <strong class="stat-value mono" id="stat-transferred">0 B / 0 B</strong>
+                </div>
+                <div class="stat-block">
+                  <span class="stat-label" data-i18n="telemetryEta">બાકી સમય (ETA)</span>
+                  <strong class="stat-value" id="stat-eta">-</strong>
+                </div>
+              </div>
+
+              <div class="overall-progress-wrap">
+                <div class="progress-bar-bg">
+                  <div class="progress-bar-fill" id="overall-progress-fill" style="width: 0%"></div>
+                </div>
+                <span class="progress-pct mono" id="overall-progress-pct">0%</span>
+              </div>
+
+              <div class="telemetry-bottom">
+                <canvas id="speed-sparkline" width="380" height="44" aria-label="Live transfer speed chart"></canvas>
+                <div class="telemetry-btns">
+                  <button type="button" class="btn btn-secondary btn-sm hidden" id="btn-pause-all" data-i18n="pauseBtn">થોભાવો</button>
+                  <button type="button" class="btn btn-primary btn-sm hidden" id="btn-resume-all" data-i18n="resumeBtn">ફરી શરૂ કરો</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Queue Card -->
+            <div class="card queue-card">
+              <div class="queue-header">
+                <h3 data-i18n="queueTitle">ટ્રાન્સફર કતાર (Queue)</h3>
+                <span class="queue-count mono" id="queue-count-badge">0</span>
+              </div>
+
+              <div id="queue-empty" class="queue-empty">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                  <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" />
+                  <polyline points="13 2 13 9 20 9" />
+                </svg>
+                <p data-i18n="queueEmpty">હજી કોઈ ફાઇલ ઉમેરેલ નથી. ઉપરથી ફાઇલ કે વિડિયો પસંદ કરો.</p>
+              </div>
+
+              <ul id="queue-list" class="queue-list"></ul>
+            </div>
+
+            <!-- Diagnostics Strip -->
+            <details class="card diag-card">
+              <summary class="diag-summary">
+                <span data-i18n="diagTitle">કનેક્શન અને સ્પીડ વિગતો</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </summary>
+              <div class="diag-grid">
+                <div class="diag-item">
+                  <span data-i18n="diagTransport">ટ્રાન્સપોર્ટ મોડ</span>
+                  <strong id="diag-transport">-</strong>
+                </div>
+                <div class="diag-item">
+                  <span data-i18n="diagChunkSize">ચંક સાઇઝ</span>
+                  <strong id="diag-chunk">64 KB</strong>
+                </div>
+                <div class="diag-item">
+                  <span data-i18n="diagStorage">સ્ટોરેજ એન્જિન</span>
+                  <strong id="diag-storage">-</strong>
+                </div>
+                <div class="diag-item">
+                  <span data-i18n="diagLatency">પિંગ (Latency)</span>
+                  <strong id="diag-latency">-</strong>
+                </div>
+              </div>
+            </details>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  </div>
+
+  <script src="/vendor/qrcode.js"></script>
+  <script src="/js/config.js"></script>
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
