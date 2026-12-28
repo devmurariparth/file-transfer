@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.filetransfer.app.data.DeviceStorageRepository
+import com.filetransfer.app.service.FloatingBubbleService
 import com.filetransfer.app.ui.FileTransferScreen
 import com.filetransfer.app.ui.theme.FileTransferTheme
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
@@ -57,6 +58,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val deepLinkUriFlow = MutableStateFlow<Uri?>(null)
     private val sharedUrisFlow = MutableStateFlow<List<Uri>>(emptyList())
+    private val openBubbleFlow = MutableStateFlow(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -109,6 +111,14 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                    launch {
+                        openBubbleFlow.collect { shouldOpen ->
+                            if (shouldOpen) {
+                                transferViewModel.onOpenBubbleShareScreen()
+                                openBubbleFlow.value = false
+                            }
+                        }
+                    }
                 }
 
                 // Refresh live OS device storage stats whenever user returns to the app
@@ -117,6 +127,7 @@ class MainActivity : ComponentActivity() {
                         if (event == Lifecycle.Event.ON_RESUME) {
                             transferViewModel.refreshStorageStats()
                             transferViewModel.refreshProximityCapabilities()
+                            transferViewModel.onBubbleRefreshOverlayPermission()
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
@@ -142,7 +153,21 @@ class MainActivity : ComponentActivity() {
                 val filePickerLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenMultipleDocuments()
                 ) { uris ->
-                    if (uris.isNotEmpty()) transferViewModel.onSendFilesPicked(uris)
+                    if (uris.isNotEmpty()) {
+                        if (uiState.currentScreen == AppDestination.BUBBLE_SHARE) {
+                            transferViewModel.onBubbleFilesAdded(uris)
+                        } else {
+                            transferViewModel.onSendFilesPicked(uris)
+                        }
+                    }
+                }
+
+                val folderPickerLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocumentTree()
+                ) { treeUri ->
+                    if (treeUri != null) {
+                        transferViewModel.onBubbleFolderPicked(treeUri)
+                    }
                 }
 
                 val audioPickerLauncher = rememberLauncherForActivityResult(
@@ -403,6 +428,34 @@ class MainActivity : ComponentActivity() {
                                     proximityPermLauncher.launch(requiredProximityPermissions())
                                 }
                             }
+                            UiEvent.RequestOverlayPermission -> {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                    try {
+                                        val ovIntent = Intent(
+                                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                            Uri.parse("package:${context.packageName}")
+                                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        context.startActivity(ovIntent)
+                                    } catch (_: Throwable) {
+                                        Toast.makeText(context, "Open Settings -> Display over other apps", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
+                            is UiEvent.ShareSavedFile -> {
+                                try {
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = event.mimeType.ifBlank { "*/*" }
+                                        putExtra(Intent.EXTRA_STREAM, Uri.parse(event.uriString))
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share ${event.fileName}"))
+                                } catch (_: Throwable) {
+                                    Toast.makeText(context, "Unable to share file", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            is UiEvent.OpenSavedFile -> {
+                                openReceivedFile(context, event.item)
+                            }
                             is UiEvent.ShareConnectionText -> {
                                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
@@ -541,7 +594,27 @@ class MainActivity : ComponentActivity() {
                         } catch (_: Throwable) {}
                         transferViewModel.onCodeCopied(code)
                     },
-                    onResetSessionClicked = transferViewModel::onResetSession
+                    onResetSessionClicked = transferViewModel::onResetSession,
+                    onOpenBubbleShare = transferViewModel::onOpenBubbleShareScreen,
+                    onBubbleRefreshMedia = transferViewModel::refreshBubbleMedia,
+                    onBubbleSelectCategory = transferViewModel::onBubbleSelectCategory,
+                    onBubbleToggleMultiSelect = transferViewModel::onBubbleToggleMultiSelect,
+                    onBubbleToggleItemSelection = transferViewModel::onBubbleToggleItemSelection,
+                    onBubblePickFolder = {
+                        safeRunLauncher("Folder picker unavailable on this device") {
+                            folderPickerLauncher.launch(null)
+                        }
+                    },
+                    onBubbleUpdateSettings = transferViewModel::onBubbleUpdateSettings,
+                    onBubbleToggleSystemOverlay = transferViewModel::onBubbleToggleSystemOverlay,
+                    onBubbleEmitHover = transferViewModel::onBubbleEmitHover,
+                    onBubbleEmitHeartbeat = transferViewModel::onBubbleEmitHeartbeat,
+                    onBubbleEmitCancel = transferViewModel::onBubbleEmitCancel,
+                    onBubbleCommitSend = transferViewModel::onBubbleCommitSend,
+                    onBubbleDroppedUris = { uris -> transferViewModel.onBubbleFilesAdded(uris) },
+                    onBubbleDismissOverlay = transferViewModel::onBubbleDismissOverlay,
+                    onBubbleOpenReceived = transferViewModel::onBubbleOpenReceived,
+                    onBubbleShareReceived = transferViewModel::onBubbleShareReceived
                 )
             }
         }
@@ -556,6 +629,11 @@ class MainActivity : ComponentActivity() {
     private fun dispatchIncomingIntent(incoming: Intent?) {
         if (incoming == null) return
         if ((incoming.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+
+        if (incoming.getBooleanExtra(FloatingBubbleService.OPEN_BUBBLE_EXTRA, false)) {
+            openBubbleFlow.value = true
+            incoming.removeExtra(FloatingBubbleService.OPEN_BUBBLE_EXTRA)
+        }
 
         when (incoming.action) {
             Intent.ACTION_SEND -> {

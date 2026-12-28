@@ -88,6 +88,7 @@ interface RelayListener {
     fun onFileCompleted(fileId: String, direction: String, fileName: String, savedUriString: String?)
     fun onFileFailed(fileId: String, direction: String, error: String)
     fun onFileCancelled(fileId: String, direction: String) {}
+    fun onBubbleSignal(event: BubbleSignalEvent) {}
 }
 
 interface AndroidFileBridge {
@@ -291,6 +292,12 @@ class RelayTransferClient(
 
     @Volatile
     private var serverlessPeerNameHint: String = "Remote P2P Peer"
+
+    @Volatile
+    var bubbleAutoReceivePaired: Boolean = false
+
+    private val seenBubbleEventIds = ConcurrentHashMap.newKeySet<String>()
+    private val pendingBubbleBatches = ConcurrentHashMap.newKeySet<String>()
 
     @Volatile
     private var e2eeSession: PeerE2eeSession? = null
@@ -647,8 +654,114 @@ class RelayTransferClient(
         return metas
     }
 
-    private fun sendOfferBatch(transport: PeerTransport, metas: List<TransferItemMetadata>) {
-        val batchId = "b_${System.currentTimeMillis()}"
+    fun sendBubbleSignal(
+        bubbleType: String,
+        transferId: String? = null,
+        fileName: String = "",
+        fileSize: Long = 0L,
+        fileType: String = "application/octet-stream",
+        previewDataUrl: String = "",
+        edge: String = "right",
+        itemCount: Int = 1,
+        totalSize: Long = 0L,
+        batchId: String? = null,
+        sha256: String = "",
+        sha256Verified: Boolean? = null,
+        reason: String = ""
+    ) {
+        val canonical = BubbleStateEngine.normalizeEventType(bubbleType)
+        val allowed = setOf(
+            "bubble:hover", "bubble:heartbeat", "bubble:cancel",
+            "bubble:commit", "bubble:complete", "bubble:error"
+        )
+        if (canonical !in allowed) return
+        val transport = activeTransport ?: signalingTransport ?: return
+        val eventId = "be_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(5)}"
+        val safeThumb = if (previewDataUrl.length <= BubbleStateEngine.MAX_PREVIEW_CHARS) previewDataUrl else ""
+
+        val payload = JSONObject().apply {
+            put("eventId", eventId)
+            if (!transferId.isNullOrBlank()) put("transferId", transferId)
+            if (fileName.isNotEmpty()) put("fileName", fileName.take(180))
+            if (fileSize > 0L) put("fileSize", fileSize)
+            if (fileType.isNotEmpty()) put("fileType", fileType.take(100))
+            if (safeThumb.isNotEmpty()) put("previewDataUrl", safeThumb)
+            put("edge", if (edge == "left") "left" else "right")
+            put("itemCount", itemCount.coerceAtLeast(1))
+            if (totalSize > 0L) put("totalSize", totalSize)
+            if (!batchId.isNullOrBlank()) put("batchId", batchId)
+            if (sha256.isNotEmpty()) put("sha256", sha256.take(64))
+            if (sha256Verified != null) put("sha256Verified", sha256Verified)
+            if (reason.isNotEmpty()) put("reason", reason.take(160))
+        }
+
+        val session = e2eeSession
+        if (session != null && session.isEstablished) {
+            payload.put("type", "BUBBLE_SIGNAL")
+            payload.put("bubbleType", canonical)
+            if (payload.toString().toByteArray(Charsets.UTF_8).size > BubbleStateEngine.MAX_SIGNAL_BYTES - 128) {
+                payload.remove("previewDataUrl")
+            }
+            sendPeerControl(transport, payload)
+        } else {
+            val sig = signalingTransport ?: transport
+            payload.put("type", canonical)
+            if (payload.toString().toByteArray(Charsets.UTF_8).size > BubbleStateEngine.MAX_SIGNAL_BYTES - 128) {
+                payload.remove("previewDataUrl")
+            }
+            sendJson(sig, payload)
+        }
+    }
+
+    fun sendBubbleFiles(
+        uris: List<Uri>,
+        transferId: String,
+        edge: String,
+        previewDataUrl: String = ""
+    ): List<TransferItemMetadata> {
+        val bridge = fileBridge ?: return emptyList()
+        if (uris.isEmpty()) return emptyList()
+
+        val metas = uris.map { uri ->
+            val meta = bridge.inspectFile(uri)
+            pendingOutgoing[meta.id] = OutgoingJob(OutgoingSource.ContentUri(uri), meta)
+            meta
+        }
+        val batchId = "bb_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(5)}"
+        val total = metas.sumOf { it.size }
+        val primary = metas.first()
+
+        val transport = activeTransport
+        val e2eeReady = e2eeSession?.isEstablished == true
+        if (transport == null || transportState == "connecting" || !e2eeReady || currentRoomCode == null) {
+            synchronized(queueLock) {
+                metas.forEach { unsentQueuedIds.add(it.id) }
+            }
+        } else {
+            sendOfferBatch(transport, metas, batchId = batchId, bubbleCommit = true)
+        }
+
+        sendBubbleSignal(
+            bubbleType = "bubble:commit",
+            transferId = transferId,
+            fileName = primary.name,
+            fileSize = primary.size,
+            fileType = primary.mimeType,
+            previewDataUrl = previewDataUrl,
+            edge = edge,
+            itemCount = metas.size,
+            totalSize = total,
+            batchId = batchId
+        )
+        return metas
+    }
+
+    private fun sendOfferBatch(
+        transport: PeerTransport,
+        metas: List<TransferItemMetadata>,
+        batchId: String = "b_${System.currentTimeMillis()}",
+        bubbleCommit: Boolean = false
+    ) {
         val filesArr = JSONArray().apply {
             metas.forEach { m ->
                 put(JSONObject().apply {
@@ -662,6 +775,7 @@ class RelayTransferClient(
         sendPeerControl(transport, JSONObject().apply {
             put("type", "OFFER_BATCH")
             put("batchId", batchId)
+            if (bubbleCommit) put("bubbleCommit", true)
             put("files", filesArr)
         })
     }
@@ -1368,7 +1482,54 @@ class RelayTransferClient(
                 val ctrlTransport = activeTransport ?: transport
                 handleIncomingControlPayload(ctrlTransport, payload)
             }
+            "bubble:hover", "bubble:heartbeat", "bubble:cancel",
+            "bubble:commit", "bubble:complete", "bubble:error",
+            "bubble:drag-hover", "bubble:drag-cancel", "bubble:drop-commit" -> {
+                emitIncomingBubbleSignal(msg.optString("type"), msg)
+            }
         }
+    }
+
+    private fun emitIncomingBubbleSignal(rawType: String, msg: JSONObject) {
+        val canonical = BubbleStateEngine.normalizeEventType(rawType)
+        val eventId = msg.optString("eventId", "")
+        if (eventId.isNotEmpty()) {
+            if (!seenBubbleEventIds.add(eventId)) return
+            if (seenBubbleEventIds.size > 300) seenBubbleEventIds.clear()
+        }
+        val rawPreview = msg.optString("previewDataUrl", "")
+            .ifEmpty { msg.optString("tinyPreviewBase64", "") }
+        val safePreview = if (rawPreview.length <= 16_000) rawPreview else ""
+        val batchId = msg.optString("batchId", "").takeIf { it.isNotBlank() }
+        if (canonical == "bubble:commit" && batchId != null) {
+            pendingBubbleBatches.add(batchId)
+            if (bubbleAutoReceivePaired && pendingOffers.containsKey(batchId)) {
+                pendingBubbleBatches.remove(batchId)
+                acceptOffer(batchId)
+            }
+        }
+        val verified = if (msg.has("sha256Verified") && !msg.isNull("sha256Verified")) {
+            msg.optBoolean("sha256Verified")
+        } else {
+            null
+        }
+        listener.onBubbleSignal(
+            BubbleSignalEvent(
+                type = canonical,
+                transferId = msg.optString("transferId", "").takeIf { it.isNotBlank() } ?: batchId,
+                fileName = sanitizeSafeFileName(msg.optString("fileName", "").ifBlank { "Shared File" }),
+                fileSize = msg.optLong("fileSize", 0L).coerceAtLeast(0L),
+                fileType = msg.optString("fileType", "application/octet-stream").take(100),
+                previewDataUrl = safePreview,
+                edge = if (msg.optString("edge") == "left") "left" else "right",
+                itemCount = msg.optInt("itemCount", 1).coerceAtLeast(1),
+                totalSize = msg.optLong("totalSize", msg.optLong("fileSize", 0L)).coerceAtLeast(0L),
+                batchId = batchId,
+                sha256 = msg.optString("sha256", "").take(64),
+                sha256Verified = verified,
+                reason = msg.optString("reason", "").take(160)
+            )
+        )
     }
 
     private fun handleIncomingControlPayload(transport: PeerTransport, payload: JSONObject) {
@@ -1414,8 +1575,15 @@ class RelayTransferClient(
                     flushPreQueuedBatch()
                 } catch (_: Exception) {}
             }
+            "BUBBLE_SIGNAL" -> {
+                val bType = msg.optString("bubbleType", "")
+                if (bType.isNotBlank()) {
+                    emitIncomingBubbleSignal(bType, msg)
+                }
+            }
             "OFFER_BATCH" -> {
                 val batchId = msg.optString("batchId")
+                val isBubble = msg.optBoolean("bubbleCommit", false) || pendingBubbleBatches.remove(batchId)
                 val arr = msg.optJSONArray("files") ?: JSONArray()
                 val files = mutableListOf<TransferItemMetadata>()
                 var total = 0L
@@ -1436,7 +1604,12 @@ class RelayTransferClient(
                 }
                 val offer = IncomingBatchOffer(batchId, files, total)
                 pendingOffers[batchId] = offer
-                listener.onIncomingOffer(offer)
+                if (isBubble && bubbleAutoReceivePaired && currentRoomCode != null) {
+                    // Only auto-accept Bubble Share batches when user explicitly opted in via Settings
+                    acceptOffer(batchId)
+                } else {
+                    listener.onIncomingOffer(offer)
+                }
             }
             "BATCH_ACCEPTED" -> {
                 val ids = msg.optJSONArray("fileIds") ?: return
@@ -1629,18 +1802,27 @@ class RelayTransferClient(
     }
 
     private fun completeDownload(transport: PeerTransport, dl: ActiveDownload) {
-        if (dl.expectedSha256.isNotEmpty()) {
-            val actualHash = PeerE2eeSession.sha256Hex(dl.digest)
-            if (!actualHash.equals(dl.expectedSha256, ignoreCase = true)) {
-                dl.sink.abort()
-                if (activeDownload === dl) activeDownload = null
-                listener.onFileFailed(dl.fileId, "receive", "File integrity verification failed (SHA-256 mismatch)")
-                sendPeerControl(transport, JSONObject().apply {
-                    put("type", "FILE_DECLINED")
-                    put("fileId", dl.fileId)
-                })
-                return
-            }
+        val actualHash = PeerE2eeSession.sha256Hex(dl.digest)
+        val shaVerified: Boolean? = if (dl.expectedSha256.isNotEmpty()) {
+            actualHash.equals(dl.expectedSha256, ignoreCase = true)
+        } else {
+            null
+        }
+        if (shaVerified == false) {
+            dl.sink.abort()
+            if (activeDownload === dl) activeDownload = null
+            listener.onFileFailed(dl.fileId, "receive", "File integrity verification failed (SHA-256 mismatch)")
+            sendBubbleSignal(
+                bubbleType = "bubble:error",
+                transferId = dl.fileId,
+                fileName = dl.name,
+                reason = "SHA-256 mismatch"
+            )
+            sendPeerControl(transport, JSONObject().apply {
+                put("type", "FILE_DECLINED")
+                put("fileId", dl.fileId)
+            })
+            return
         }
         dl.sink.finish()
         if (activeDownload === dl) activeDownload = null
@@ -1656,6 +1838,14 @@ class RelayTransferClient(
             put("type", "FILE_ACK")
             put("fileId", dl.fileId)
         })
+        sendBubbleSignal(
+            bubbleType = "bubble:complete",
+            transferId = dl.fileId,
+            fileName = dl.name,
+            fileSize = dl.totalSize,
+            sha256 = actualHash,
+            sha256Verified = shaVerified
+        )
         listener.onFileCompleted(dl.fileId, "receive", dl.name, dl.sink.savedUriString)
     }
 

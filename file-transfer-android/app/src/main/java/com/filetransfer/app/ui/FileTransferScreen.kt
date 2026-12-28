@@ -97,7 +97,10 @@ import com.filetransfer.app.data.ParsedQrPayload
 import com.filetransfer.app.data.QrCodeHelper
 import com.filetransfer.app.ui.components.AccountLoginDialog
 import com.filetransfer.app.ui.components.AnimatedAvatarLogo
+import com.filetransfer.app.ui.components.BubbleReceiverOverlay
+import com.filetransfer.app.ui.components.BubbleShareScreen
 import com.filetransfer.app.ui.components.ConnectionCodeInput
+import com.filetransfer.app.ui.components.InAppFloatingBubble
 import com.filetransfer.app.ui.components.InstalledAppsDialog
 import com.filetransfer.app.ui.components.ManageStorageView
 import com.filetransfer.app.ui.components.QuickConnectDialog
@@ -186,7 +189,23 @@ fun FileTransferScreen(
     onResetSessionClicked: () -> Unit,
     onRequestProximityPermissions: () -> Unit = {},
     onRefreshNearbyScan: () -> Unit = {},
-    onToggleInstantHotspot: () -> Unit = {}
+    onToggleInstantHotspot: () -> Unit = {},
+    onOpenBubbleShare: () -> Unit = {},
+    onBubbleRefreshMedia: () -> Unit = {},
+    onBubbleSelectCategory: (com.filetransfer.app.data.BubbleMediaCategory) -> Unit = {},
+    onBubbleToggleMultiSelect: () -> Unit = {},
+    onBubbleToggleItemSelection: (String) -> Unit = {},
+    onBubblePickFolder: () -> Unit = {},
+    onBubbleUpdateSettings: (com.filetransfer.app.data.BubbleSettings) -> Unit = {},
+    onBubbleToggleSystemOverlay: (Boolean) -> Unit = {},
+    onBubbleEmitHover: (String, com.filetransfer.app.data.BubbleMediaItem, String, Int, Long) -> Unit = { _, _, _, _, _ -> },
+    onBubbleEmitHeartbeat: (String) -> Unit = {},
+    onBubbleEmitCancel: (String) -> Unit = {},
+    onBubbleCommitSend: (String, List<com.filetransfer.app.data.BubbleMediaItem>, String) -> Unit = { _, _, _ -> },
+    onBubbleDroppedUris: (List<android.net.Uri>) -> Unit = {},
+    onBubbleDismissOverlay: () -> Unit = {},
+    onBubbleOpenReceived: () -> Unit = {},
+    onBubbleShareReceived: () -> Unit = {}
 ) {
     val bgColor = MaterialTheme.colorScheme.background
 
@@ -260,7 +279,8 @@ fun FileTransferScreen(
                             onPickFilesToSend = onPickFilesToSend,
                             onRequestProximityPermissions = onRequestProximityPermissions,
                             onRefreshNearbyScan = onRefreshNearbyScan,
-                            onToggleInstantHotspot = onToggleInstantHotspot
+                            onToggleInstantHotspot = onToggleInstantHotspot,
+                            onOpenBubbleShare = onOpenBubbleShare
                         )
                     }
 
@@ -311,8 +331,64 @@ fun FileTransferScreen(
                             onOpenReceivedItem = onOpenReceivedItem
                         )
                     }
+
+                    AppDestination.BUBBLE_SHARE -> {
+                        BubbleShareScreen(
+                            connectedPeerName = uiState.connectedPeerName,
+                            hasMediaPermission = uiState.mediaBreakdown.hasMediaPermission,
+                            settings = uiState.bubbleSettings,
+                            activeCategory = uiState.bubbleCategory,
+                            items = uiState.bubbleItems,
+                            selectedIds = uiState.bubbleSelectedIds,
+                            multiSelect = uiState.bubbleMultiSelect,
+                            hasSystemOverlayPermission = uiState.hasSystemOverlayPermission,
+                            onBack = { onNavigate(AppDestination.HOME) },
+                            onOpenPairDevices = { onOpenQuickConnect(0) },
+                            onRefreshMedia = onBubbleRefreshMedia,
+                            onRequestMediaPermission = onRequestMediaPermission,
+                            onSelectCategory = onBubbleSelectCategory,
+                            onToggleMultiSelect = onBubbleToggleMultiSelect,
+                            onToggleItemSelection = onBubbleToggleItemSelection,
+                            onPickPhotos = onPickPhotosToSend,
+                            onPickFiles = onPickFilesToSend,
+                            onPickFolder = onBubblePickFolder,
+                            onQuickReceive = { onOpenQuickConnect(0) },
+                            onUpdateSettings = onBubbleUpdateSettings,
+                            onToggleSystemOverlay = onBubbleToggleSystemOverlay,
+                            onEmitHover = onBubbleEmitHover,
+                            onEmitHeartbeat = onBubbleEmitHeartbeat,
+                            onEmitCancel = onBubbleEmitCancel,
+                            onCommitSend = onBubbleCommitSend,
+                            onDroppedUris = onBubbleDroppedUris
+                        )
+                    }
                 }
             }
+        }
+
+        // In-app draggable edge-snapping floating bubble (works even without overlay permission)
+        if (!uiState.isAppLocked && uiState.currentScreen != AppDestination.BUBBLE_SHARE) {
+            InAppFloatingBubble(
+                connectedPeerName = uiState.connectedPeerName,
+                activeTransferCount = uiState.activeTransferCount,
+                settings = uiState.bubbleSettings,
+                onOpenBubbleShare = onOpenBubbleShare,
+                onQuickReceive = { onOpenQuickConnect(0) },
+                onHide = {
+                    onBubbleUpdateSettings(uiState.bubbleSettings.copy(showInAppBubble = false))
+                }
+            )
+        }
+
+        // Full-screen Bubble Share receiver overlay (blue tint, 3D glossy bubbles, Center Preview Card, Top-Center Pill)
+        if (!uiState.isAppLocked) {
+            BubbleReceiverOverlay(
+                overlayState = uiState.bubbleOverlayState,
+                animationsEnabled = uiState.bubbleSettings.animationsEnabled,
+                onDismiss = onBubbleDismissOverlay,
+                onOpenFile = onBubbleOpenReceived,
+                onShareFile = onBubbleShareReceived
+            )
         }
 
         // Incoming offer prompt when on Home or Nearby
@@ -519,7 +595,23 @@ private fun HomeTabbedWorkspace(
     onPickFilesToSend: () -> Unit,
     onRequestProximityPermissions: () -> Unit = {},
     onRefreshNearbyScan: () -> Unit = {},
-    onToggleInstantHotspot: () -> Unit = {}
+    onToggleInstantHotspot: () -> Unit = {},
+    onOpenBubbleShare: () -> Unit = {},
+    onBubbleRefreshMedia: () -> Unit = {},
+    onBubbleSelectCategory: (com.filetransfer.app.data.BubbleMediaCategory) -> Unit = {},
+    onBubbleToggleMultiSelect: () -> Unit = {},
+    onBubbleToggleItemSelection: (String) -> Unit = {},
+    onBubblePickFolder: () -> Unit = {},
+    onBubbleUpdateSettings: (com.filetransfer.app.data.BubbleSettings) -> Unit = {},
+    onBubbleToggleSystemOverlay: (Boolean) -> Unit = {},
+    onBubbleEmitHover: (String, com.filetransfer.app.data.BubbleMediaItem, String, Int, Long) -> Unit = { _, _, _, _, _ -> },
+    onBubbleEmitHeartbeat: (String) -> Unit = {},
+    onBubbleEmitCancel: (String) -> Unit = {},
+    onBubbleCommitSend: (String, List<com.filetransfer.app.data.BubbleMediaItem>, String) -> Unit = { _, _, _ -> },
+    onBubbleDroppedUris: (List<android.net.Uri>) -> Unit = {},
+    onBubbleDismissOverlay: () -> Unit = {},
+    onBubbleOpenReceived: () -> Unit = {},
+    onBubbleShareReceived: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -532,7 +624,8 @@ private fun HomeTabbedWorkspace(
             isDarkTheme = isDarkTheme,
             onToggleTheme = onToggleTheme,
             onOpenSecurityDialog = onOpenSecurityDialog,
-            onOpenAccountDialog = onOpenAccountDialog
+            onOpenAccountDialog = onOpenAccountDialog,
+            onOpenBubbleShare = onOpenBubbleShare
         )
 
         AnimatedContent(
@@ -600,7 +693,8 @@ private fun MinimalTopHeader(
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
     onOpenSecurityDialog: () -> Unit,
-    onOpenAccountDialog: () -> Unit
+    onOpenAccountDialog: () -> Unit,
+    onOpenBubbleShare: () -> Unit = {}
 ) {
     val firstName = uiState.accountProfile?.displayName
         ?.trim()
@@ -673,6 +767,33 @@ private fun MinimalTopHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            Surface(
+                onClick = onOpenBubbleShare,
+                shape = CircleShape,
+                color = PrimaryBlue.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.3f)),
+                modifier = Modifier.height(34.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_swap_horiz),
+                        contentDescription = "Open Bubble Share",
+                        tint = PrimaryBlue,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Bubble",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PrimaryBlue
+                    )
+                }
+            }
+
             Surface(
                 onClick = onToggleTheme,
                 shape = CircleShape,
@@ -761,7 +882,23 @@ private fun TransferHomeTab(
     onPickFilesToSend: () -> Unit,
     onRequestProximityPermissions: () -> Unit = {},
     onRefreshNearbyScan: () -> Unit = {},
-    onToggleInstantHotspot: () -> Unit = {}
+    onToggleInstantHotspot: () -> Unit = {},
+    onOpenBubbleShare: () -> Unit = {},
+    onBubbleRefreshMedia: () -> Unit = {},
+    onBubbleSelectCategory: (com.filetransfer.app.data.BubbleMediaCategory) -> Unit = {},
+    onBubbleToggleMultiSelect: () -> Unit = {},
+    onBubbleToggleItemSelection: (String) -> Unit = {},
+    onBubblePickFolder: () -> Unit = {},
+    onBubbleUpdateSettings: (com.filetransfer.app.data.BubbleSettings) -> Unit = {},
+    onBubbleToggleSystemOverlay: (Boolean) -> Unit = {},
+    onBubbleEmitHover: (String, com.filetransfer.app.data.BubbleMediaItem, String, Int, Long) -> Unit = { _, _, _, _, _ -> },
+    onBubbleEmitHeartbeat: (String) -> Unit = {},
+    onBubbleEmitCancel: (String) -> Unit = {},
+    onBubbleCommitSend: (String, List<com.filetransfer.app.data.BubbleMediaItem>, String) -> Unit = { _, _, _ -> },
+    onBubbleDroppedUris: (List<android.net.Uri>) -> Unit = {},
+    onBubbleDismissOverlay: () -> Unit = {},
+    onBubbleOpenReceived: () -> Unit = {},
+    onBubbleShareReceived: () -> Unit = {}
 ) {
     val isRemoteSelected = uiState.connectionPreference == ConnectionPreference.REMOTE_WEBRTC_P2P
     val activePairCode = uiState.generatedCode ?: uiState.activeReceiveCode
@@ -1359,7 +1496,23 @@ private fun NearbyRadarTab(
     onOpenServerDialog: () -> Unit,
     onRequestProximityPermissions: () -> Unit = {},
     onRefreshNearbyScan: () -> Unit = {},
-    onToggleInstantHotspot: () -> Unit = {}
+    onToggleInstantHotspot: () -> Unit = {},
+    onOpenBubbleShare: () -> Unit = {},
+    onBubbleRefreshMedia: () -> Unit = {},
+    onBubbleSelectCategory: (com.filetransfer.app.data.BubbleMediaCategory) -> Unit = {},
+    onBubbleToggleMultiSelect: () -> Unit = {},
+    onBubbleToggleItemSelection: (String) -> Unit = {},
+    onBubblePickFolder: () -> Unit = {},
+    onBubbleUpdateSettings: (com.filetransfer.app.data.BubbleSettings) -> Unit = {},
+    onBubbleToggleSystemOverlay: (Boolean) -> Unit = {},
+    onBubbleEmitHover: (String, com.filetransfer.app.data.BubbleMediaItem, String, Int, Long) -> Unit = { _, _, _, _, _ -> },
+    onBubbleEmitHeartbeat: (String) -> Unit = {},
+    onBubbleEmitCancel: (String) -> Unit = {},
+    onBubbleCommitSend: (String, List<com.filetransfer.app.data.BubbleMediaItem>, String) -> Unit = { _, _, _ -> },
+    onBubbleDroppedUris: (List<android.net.Uri>) -> Unit = {},
+    onBubbleDismissOverlay: () -> Unit = {},
+    onBubbleOpenReceived: () -> Unit = {},
+    onBubbleShareReceived: () -> Unit = {}
 ) {
     val transition = rememberInfiniteTransition(label = "nearbyOrbitalRadar")
     val sweepAngle by transition.animateFloat(

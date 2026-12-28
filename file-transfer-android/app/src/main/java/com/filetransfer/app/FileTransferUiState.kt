@@ -1,6 +1,10 @@
 package com.filetransfer.app
 
 import com.filetransfer.app.data.AvatarChoice
+import com.filetransfer.app.data.BubbleMediaCategory
+import com.filetransfer.app.data.BubbleMediaItem
+import com.filetransfer.app.data.BubbleOverlayUiState
+import com.filetransfer.app.data.BubbleSettings
 import com.filetransfer.app.data.DeviceStorageStats
 import com.filetransfer.app.data.DiscoveredNearbyPeer
 import com.filetransfer.app.data.IncomingBatchOffer
@@ -14,7 +18,8 @@ import com.filetransfer.app.data.UserAccountProfile
 enum class AppDestination {
     HOME,
     MANAGE_STORAGE,
-    TRANSFER_PROCESS
+    TRANSFER_PROCESS,
+    BUBBLE_SHARE
 }
 
 enum class TransferMode {
@@ -110,7 +115,14 @@ data class FileTransferUiState(
     val storageStats: DeviceStorageStats = DeviceStorageStats(0L, 0L, 0L, 0),
     val mediaBreakdown: MediaStorageBreakdown = MediaStorageBreakdown(),
     val recentActivities: List<TransferActivityEntry> = emptyList(),
-    val savedFriends: List<SavedFriendPeer> = emptyList()
+    val savedFriends: List<SavedFriendPeer> = emptyList(),
+    val bubbleSettings: BubbleSettings = BubbleSettings(),
+    val bubbleCategory: BubbleMediaCategory = BubbleMediaCategory.PHOTOS,
+    val bubbleItems: List<BubbleMediaItem> = emptyList(),
+    val bubbleSelectedIds: Set<String> = emptySet(),
+    val bubbleMultiSelect: Boolean = false,
+    val bubbleOverlayState: BubbleOverlayUiState = BubbleOverlayUiState(),
+    val hasSystemOverlayPermission: Boolean = false
 ) {
     val isCodeInputComplete: Boolean
         get() = connectionCodeInput.length == 6
@@ -132,5 +144,8 @@ sealed interface UiEvent {
     data class RequestDeviceCredentialConfirm(val actionTag: String) : UiEvent
     data object RequestMediaPermissions : UiEvent
     data object RequestProximityPermissions : UiEvent
+    data object RequestOverlayPermission : UiEvent
     data class ShareConnectionText(val shareText: String) : UiEvent
+    data class ShareSavedFile(val uriString: String, val mimeType: String, val fileName: String) : UiEvent
+    data class OpenSavedFile(val item: TransferProgressItem) : UiEvent
 }

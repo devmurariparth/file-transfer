@@ -11,7 +11,19 @@ import com.filetransfer.app.data.AccountVaultRepository
 import com.filetransfer.app.data.AuthProvider
 import com.filetransfer.app.data.AvatarChoice
 import com.filetransfer.app.data.BleProximityManager
+import com.filetransfer.app.data.BubbleMediaCategory
+import com.filetransfer.app.data.BubbleMediaItem
+import com.filetransfer.app.data.BubbleMediaRepository
+import com.filetransfer.app.data.BubbleOverlayUiState
+import com.filetransfer.app.data.BubbleSettings
+import com.filetransfer.app.data.BubbleSettingsStore
+import com.filetransfer.app.data.BubbleSignalEvent
+import com.filetransfer.app.data.BubbleStage
+import com.filetransfer.app.data.BubbleStateEngine
 import com.filetransfer.app.data.DeviceStorageRepository
+import com.filetransfer.app.data.FloatingBubbleSnapshot
+import com.filetransfer.app.data.FloatingBubbleStateBus
+import com.filetransfer.app.service.FloatingBubbleService
 import com.filetransfer.app.data.DeviceStorageStats
 import com.filetransfer.app.data.DiscoveredNearbyPeer
 import com.filetransfer.app.data.IncomingBatchOffer
@@ -76,6 +88,8 @@ class FileTransferViewModel(
     private var ioScope: CoroutineScope? = null
     private var discoveryJob: Job? = null
     private var radarJob: Job? = null
+    private var bubbleWatchdogJob: Job? = null
+    private var pickedBubbleFolderUri: Uri? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
@@ -125,14 +139,22 @@ class FileTransferViewModel(
             else -> ConnectionPreference.AUTO_WIFI
         }
         val guestAvatar = AvatarChoice.fromId(prefs?.getString(KEY_GUEST_AVATAR, null))
+        val loadedBubbleSettings = BubbleSettingsStore.load(app)
+        val hasOverlayPerm = canDrawOverlaysCompat(app)
 
         _uiState.update {
             it.copy(
                 serverUrl = savedServer,
                 connectionPreference = savedPref,
-                selectedAvatar = guestAvatar
+                selectedAvatar = guestAvatar,
+                bubbleSettings = loadedBubbleSettings,
+                hasSystemOverlayPermission = hasOverlayPerm
             )
         }
+        if (loadedBubbleSettings.systemOverlayEnabled && hasOverlayPerm) {
+            FloatingBubbleService.start(app)
+        }
+        refreshBubbleMedia()
 
         // Load hardware Keystore, private vault profile/history, and OS storage stats off UI Main thread
         scope.launch {
@@ -448,9 +470,19 @@ class FileTransferViewModel(
                         }
                         state.copy(
                             transfers = updated,
-                            currentSpeedBytesPerSec = if (speedBytesPerSec > 0L) speedBytesPerSec else state.currentSpeedBytesPerSec
+                            currentSpeedBytesPerSec = if (speedBytesPerSec > 0L) speedBytesPerSec else state.currentSpeedBytesPerSec,
+                            bubbleOverlayState = if (direction == "receive" && state.bubbleOverlayState.stage == BubbleStage.TRANSFERRING) {
+                                state.bubbleOverlayState.copy(
+                                    bytesTransferred = bytesTransferred,
+                                    totalBytes = totalBytes.coerceAtLeast(bytesTransferred),
+                                    speedBytesPerSec = if (speedBytesPerSec > 0L) speedBytesPerSec else state.bubbleOverlayState.speedBytesPerSec
+                                )
+                            } else {
+                                state.bubbleOverlayState
+                            }
                         )
                     }
+                    syncFloatingBubbleBus()
                 }
 
                 override fun onFileCompleted(
@@ -505,6 +537,27 @@ class FileTransferViewModel(
 
                     val note = if (direction == "receive") "Saved: $fileName" else "Sent: $fileName"
                     _events.tryEmit(UiEvent.ShowToastAndSnackbar(note))
+                    if (direction == "receive") {
+                        _uiState.update { s ->
+                            if (s.bubbleOverlayState.stage == BubbleStage.TRANSFERRING || s.bubbleOverlayState.stage == BubbleStage.EDGE_HOVER) {
+                                s.copy(
+                                    bubbleOverlayState = s.bubbleOverlayState.copy(
+                                        stage = BubbleStage.COMPLETED,
+                                        fileName = fileName,
+                                        bytesTransferred = completedBytes,
+                                        totalBytes = completedBytes,
+                                        savedUriString = savedUriString,
+                                        sha256Verified = s.bubbleOverlayState.sha256Verified
+                                    )
+                                )
+                            } else s
+                        }
+                    }
+                    syncFloatingBubbleBus()
+                }
+
+                override fun onBubbleSignal(event: BubbleSignalEvent) {
+                    handleIncomingBubbleSignal(event)
                 }
 
                 override fun onFileFailed(fileId: String, direction: String, error: String) {
@@ -554,6 +607,7 @@ class FileTransferViewModel(
                 }
             }
         )
+        relayClient?.bubbleAutoReceivePaired = loadedBubbleSettings.autoReceivePaired
     }
 
     fun navigateTo(destination: AppDestination) {
@@ -584,6 +638,7 @@ class FileTransferViewModel(
 
     fun onMediaPermissionResult() {
         refreshStorageStats()
+        refreshBubbleMedia()
     }
 
     fun onCleanAppCache() {
@@ -2057,7 +2112,325 @@ class FileTransferViewModel(
         localRelayServer = null
     }
 
+    private fun canDrawOverlaysCompat(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            android.provider.Settings.canDrawOverlays(context)
+        } else {
+            true
+        }
+    }
+
+    private fun syncFloatingBubbleBus() {
+        val s = _uiState.value
+        val active = s.transfers.firstOrNull { it.status == ItemTransferStatus.ACTIVE }
+        val pct = if (active != null && active.totalBytes > 0L) {
+            ((active.bytesTransferred * 100L) / active.totalBytes).toInt().coerceIn(0, 100)
+        } else 0
+        FloatingBubbleStateBus.update(
+            FloatingBubbleSnapshot(
+                running = s.bubbleSettings.systemOverlayEnabled && s.hasSystemOverlayPermission,
+                peerName = s.connectedPeerName,
+                isTransferring = active != null,
+                progressPct = pct,
+                statusLine = when {
+                    active != null -> "${active.name} • $pct%"
+                    s.connectedPeerName != null -> "Connected • Ready to share"
+                    else -> "Tap to pair & share"
+                }
+            )
+        )
+    }
+
+    private fun handleIncomingBubbleSignal(event: BubbleSignalEvent) {
+        when (event.type) {
+            "bubble:hover" -> {
+                val now = System.currentTimeMillis()
+                _uiState.update { s ->
+                    s.copy(
+                        bubbleOverlayState = BubbleOverlayUiState(
+                            stage = BubbleStage.EDGE_HOVER,
+                            transferId = event.transferId,
+                            fileName = event.fileName,
+                            fileSize = event.fileSize,
+                            fileType = event.fileType,
+                            previewDataUrl = event.previewDataUrl,
+                            edge = event.edge,
+                            itemCount = event.itemCount,
+                            totalBytes = event.totalSize.coerceAtLeast(event.fileSize),
+                            lastHoverTouchMs = now
+                        )
+                    )
+                }
+                startBubbleHoverWatchdog(event.transferId)
+            }
+            "bubble:heartbeat" -> {
+                val now = System.currentTimeMillis()
+                _uiState.update { s ->
+                    if (s.bubbleOverlayState.stage == BubbleStage.EDGE_HOVER) {
+                        s.copy(bubbleOverlayState = s.bubbleOverlayState.copy(lastHoverTouchMs = now))
+                    } else s
+                }
+            }
+            "bubble:cancel" -> {
+                bubbleWatchdogJob?.cancel()
+                _uiState.update { s ->
+                    if (s.bubbleOverlayState.stage == BubbleStage.EDGE_HOVER) {
+                        s.copy(bubbleOverlayState = BubbleOverlayUiState(stage = BubbleStage.IDLE))
+                    } else s
+                }
+            }
+            "bubble:commit" -> {
+                bubbleWatchdogJob?.cancel()
+                _uiState.update { s ->
+                    s.copy(
+                        bubbleOverlayState = s.bubbleOverlayState.copy(
+                            stage = BubbleStage.TRANSFERRING,
+                            transferId = event.transferId ?: s.bubbleOverlayState.transferId,
+                            fileName = event.fileName.ifBlank { s.bubbleOverlayState.fileName },
+                            fileSize = event.fileSize.takeIf { it > 0L } ?: s.bubbleOverlayState.fileSize,
+                            fileType = event.fileType.ifBlank { s.bubbleOverlayState.fileType },
+                            previewDataUrl = event.previewDataUrl.ifEmpty { s.bubbleOverlayState.previewDataUrl },
+                            itemCount = event.itemCount,
+                            totalBytes = event.totalSize.coerceAtLeast(event.fileSize),
+                            bytesTransferred = 0L,
+                            speedBytesPerSec = 0L
+                        )
+                    )
+                }
+            }
+            "bubble:complete" -> {
+                bubbleWatchdogJob?.cancel()
+                _uiState.update { s ->
+                    s.copy(
+                        bubbleOverlayState = s.bubbleOverlayState.copy(
+                            sha256Verified = event.sha256Verified
+                        )
+                    )
+                }
+            }
+            "bubble:error" -> {
+                bubbleWatchdogJob?.cancel()
+                _uiState.update { s ->
+                    s.copy(
+                        bubbleOverlayState = s.bubbleOverlayState.copy(
+                            stage = BubbleStage.IDLE,
+                            errorReason = event.reason
+                        )
+                    )
+                }
+                if (event.reason.isNotBlank()) {
+                    _events.tryEmit(UiEvent.ShowToastAndSnackbar(event.reason))
+                }
+            }
+        }
+    }
+
+    private fun startBubbleHoverWatchdog(transferId: String?) {
+        bubbleWatchdogJob?.cancel()
+        val scope = ioScope ?: return
+        bubbleWatchdogJob = scope.launch {
+            while (true) {
+                delay(500L)
+                val cur = _uiState.value.bubbleOverlayState
+                if (cur.stage != BubbleStage.EDGE_HOVER) break
+                if (transferId != null && cur.transferId != null && cur.transferId != transferId) break
+                if (BubbleStateEngine.isHoverExpired(cur, System.currentTimeMillis())) {
+                    _uiState.update { s ->
+                        s.copy(bubbleOverlayState = BubbleOverlayUiState(stage = BubbleStage.IDLE))
+                    }
+                    break
+                }
+            }
+        }
+    }
+
+    fun onOpenBubbleShareScreen() {
+        _uiState.update { it.copy(currentScreen = AppDestination.BUBBLE_SHARE) }
+        refreshBubbleMedia()
+    }
+
+    fun onBubbleRefreshOverlayPermission() {
+        val app = appContext ?: return
+        val allowed = canDrawOverlaysCompat(app)
+        _uiState.update { it.copy(hasSystemOverlayPermission = allowed) }
+        if (allowed && _uiState.value.bubbleSettings.systemOverlayEnabled) {
+            FloatingBubbleService.start(app)
+        }
+        syncFloatingBubbleBus()
+    }
+
+    fun refreshBubbleMedia() {
+        val app = appContext ?: return
+        val scope = ioScope ?: return
+        scope.launch {
+            val photos = BubbleMediaRepository.loadRecentPhotos(app, limit = 60)
+            val files = BubbleMediaRepository.loadRecentFiles(app, limit = 50)
+            val folderItems = pickedBubbleFolderUri?.let {
+                BubbleMediaRepository.loadTreeFolderItems(app, it, limit = 80)
+            } ?: emptyList()
+            val manualItems = _uiState.value.bubbleItems.filter { it.id.startsWith("pick_") }
+            val merged = (manualItems + photos + files + folderItems).distinctBy { it.id }
+            _uiState.update { it.copy(bubbleItems = merged) }
+        }
+    }
+
+    fun onBubbleSelectCategory(category: BubbleMediaCategory) {
+        _uiState.update { it.copy(bubbleCategory = category) }
+    }
+
+    fun onBubbleToggleMultiSelect() {
+        _uiState.update { s ->
+            val next = !s.bubbleMultiSelect
+            s.copy(
+                bubbleMultiSelect = next,
+                bubbleSelectedIds = if (!next) emptySet() else s.bubbleSelectedIds
+            )
+        }
+    }
+
+    fun onBubbleToggleItemSelection(id: String) {
+        _uiState.update { s ->
+            val next = s.bubbleSelectedIds.toMutableSet()
+            if (!next.add(id)) next.remove(id)
+            s.copy(bubbleSelectedIds = next)
+        }
+    }
+
+    fun onBubbleFolderPicked(treeUri: Uri) {
+        val app = appContext ?: return
+        pickedBubbleFolderUri = treeUri
+        try {
+            app.contentResolver.takePersistableUriPermission(
+                treeUri,
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (_: Throwable) {}
+        _uiState.update { it.copy(bubbleCategory = BubbleMediaCategory.FOLDERS) }
+        refreshBubbleMedia()
+    }
+
+    fun onBubbleFilesAdded(uris: List<Uri>, categoryHint: BubbleMediaCategory = _uiState.value.bubbleCategory) {
+        val app = appContext ?: return
+        val scope = ioScope ?: return
+        if (uris.isEmpty()) return
+        scope.launch {
+            val inspected = uris.mapNotNull { BubbleMediaRepository.inspectUriToItem(app, it, categoryHint) }
+            if (inspected.isNotEmpty()) {
+                _uiState.update { s ->
+                    s.copy(bubbleItems = (inspected + s.bubbleItems).distinctBy { it.id })
+                }
+            }
+        }
+    }
+
+    fun onBubbleUpdateSettings(settings: BubbleSettings) {
+        val app = appContext ?: return
+        BubbleSettingsStore.save(app, settings)
+        relayClient?.bubbleAutoReceivePaired = settings.autoReceivePaired
+        _uiState.update { it.copy(bubbleSettings = settings) }
+        if (!settings.enabled || !settings.systemOverlayEnabled) {
+            FloatingBubbleService.stop(app)
+        }
+        syncFloatingBubbleBus()
+    }
+
+    fun onBubbleToggleSystemOverlay(enable: Boolean) {
+        val app = appContext ?: return
+        if (enable && !canDrawOverlaysCompat(app)) {
+            onBubbleUpdateSettings(_uiState.value.bubbleSettings.copy(systemOverlayEnabled = true))
+            _events.tryEmit(UiEvent.RequestOverlayPermission)
+            return
+        }
+        val next = _uiState.value.bubbleSettings.copy(systemOverlayEnabled = enable)
+        onBubbleUpdateSettings(next)
+        if (enable) {
+            val started = FloatingBubbleService.start(app)
+            _events.tryEmit(
+                UiEvent.ShowToastAndSnackbar(
+                    if (started) "Floating Bubble enabled over other apps" else "Grant overlay permission to show Floating Bubble"
+                )
+            )
+        } else {
+            FloatingBubbleService.stop(app)
+            _events.tryEmit(UiEvent.ShowToastAndSnackbar("Floating Bubble hidden"))
+        }
+    }
+
+    fun onBubbleEmitHover(transferId: String, item: BubbleMediaItem, edge: String, itemCount: Int, totalSize: Long) {
+        val app = appContext ?: return
+        val client = relayClient ?: return
+        val scope = ioScope ?: return
+        scope.launch {
+            val thumb = BubbleMediaRepository.getOrBuildTinyPreviewDataUrl(app, item)
+            client.sendBubbleSignal(
+                bubbleType = "bubble:hover",
+                transferId = transferId,
+                fileName = item.name,
+                fileSize = item.size,
+                fileType = item.mimeType,
+                previewDataUrl = thumb,
+                edge = edge,
+                itemCount = itemCount,
+                totalSize = totalSize
+            )
+        }
+    }
+
+    fun onBubbleEmitHeartbeat(transferId: String) {
+        relayClient?.sendBubbleSignal(bubbleType = "bubble:heartbeat", transferId = transferId)
+    }
+
+    fun onBubbleEmitCancel(transferId: String) {
+        relayClient?.sendBubbleSignal(bubbleType = "bubble:cancel", transferId = transferId)
+    }
+
+    fun onBubbleCommitSend(transferId: String, items: List<BubbleMediaItem>, edge: String) {
+        val app = appContext ?: return
+        val client = relayClient ?: return
+        val scope = ioScope ?: return
+        if (items.isEmpty()) return
+        val uris = items.map { it.uri }
+        val wasConnected = _uiState.value.isPeerConnected
+        if (!wasConnected && _uiState.value.mode != TransferMode.SENDING) {
+            onSendClicked()
+        }
+        scope.launch {
+            val thumb = BubbleMediaRepository.getOrBuildTinyPreviewDataUrl(app, items.first())
+            val metas = client.sendBubbleFiles(uris, transferId, edge, thumb)
+            recordOutgoingItems(metas, wasConnected)
+            _uiState.update { it.copy(bubbleSelectedIds = emptySet()) }
+        }
+    }
+
+    fun onBubbleDismissOverlay() {
+        bubbleWatchdogJob?.cancel()
+        _uiState.update { it.copy(bubbleOverlayState = BubbleOverlayUiState(stage = BubbleStage.IDLE)) }
+    }
+
+    fun onBubbleOpenReceived() {
+        val st = _uiState.value.bubbleOverlayState
+        val uri = st.savedUriString ?: return
+        val item = TransferProgressItem(
+            id = st.transferId ?: "bubble",
+            name = st.fileName.ifBlank { "Shared File" },
+            direction = "receive",
+            bytesTransferred = st.totalBytes,
+            totalBytes = st.totalBytes,
+            status = ItemTransferStatus.COMPLETED,
+            localUriString = uri,
+            mimeType = st.fileType
+        )
+        _events.tryEmit(UiEvent.OpenSavedFile(item))
+    }
+
+    fun onBubbleShareReceived() {
+        val st = _uiState.value.bubbleOverlayState
+        val uri = st.savedUriString ?: return
+        _events.tryEmit(UiEvent.ShareSavedFile(uri, st.fileType, st.fileName))
+    }
+
     override fun onCleared() {
+        bubbleWatchdogJob?.cancel()
         discoveryJob?.cancel()
         stopRadarScan()
         stopLocalHosting()
