@@ -210,12 +210,15 @@ test('Bubble Share signaling forwarding and 48KB drag-hover payload cap', async 
     assert.equal(hoverMsg.type, 'bubble:drag-hover');
     assert.equal(hoverMsg.fileName, 'photo.jpg');
 
-    // 2. Oversized > 48KB bubble:drag-hover is dropped by server
+    // 2. Oversized > 15KB bubble:drag-hover is dropped and replies SIGNAL_TOO_LARGE
     host.sendJson({
       type: 'bubble:drag-hover',
       fileName: 'huge.jpg',
-      tinyPreviewBase64: 'A'.repeat(50 * 1024)
+      tinyPreviewBase64: 'A'.repeat(16 * 1024)
     });
+    const errMsg = (await host.nextMsg()).data;
+    assert.equal(errMsg.type, 'bubble:error');
+    assert.equal(errMsg.reason, 'SIGNAL_TOO_LARGE');
 
     // 3. Subsequent bubble:drag-cancel forwards without the oversized hover arriving
     host.sendJson({ type: 'bubble:drag-cancel' });

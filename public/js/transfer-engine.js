@@ -5,6 +5,8 @@
 'use strict';
 
 import { PeerE2eeSession } from './e2ee-helper.js';
+import { StreamingSha256 } from './sha256.js';
+import { MAX_SIGNAL_BYTES } from './bubble-state.js';
 
 const RTC_HIGH_WATER = 6 * 1024 * 1024;   // 6 MB in-flight window to saturate high-BDP 600km links
 const RTC_LOW_WATER = 2 * 1024 * 1024;    // 2 MB drain resume mark
@@ -78,6 +80,8 @@ export class TransferEngine extends EventTarget {
     // Bubble Share state
     this._seenBubbleEvents = new Set();
     this._pendingBubbleBatches = new Set();
+    this.signalingOnly = false;
+    this._iceRestartAttempts = 0;
 
     // Telemetry
     this.pingRttMs = null;
@@ -289,6 +293,7 @@ export class TransferEngine extends EventTarget {
 
       case 'transport-mode':
         if (msg.mode === 'relay') {
+          if (this.signalingOnly) break;
           this.transportMode = 'relay';
           this.iceCandidateType = 'WebSocket Relay';
           clearTimeout(this.p2pFallbackTimer);
@@ -303,6 +308,15 @@ export class TransferEngine extends EventTarget {
         }
         break;
 
+      case 'relay-disabled':
+        this.signalingOnly = true;
+        this.emit('telemetry-meta', { signalingOnly: true });
+        if (this.transportMode === 'relay') {
+          this.transportMode = 'connecting';
+          this._setupPeerConnection(this.isInitiator);
+        }
+        break;
+
       case 'relay-backpressure':
         this.relayBackpressurePaused = Boolean(msg.pause);
         if (!this.relayBackpressurePaused) this._wakeSenderLoop();
@@ -312,6 +326,12 @@ export class TransferEngine extends EventTarget {
         await this._handlePeerControl(msg.payload);
         break;
 
+      case 'bubble:hover':
+      case 'bubble:heartbeat':
+      case 'bubble:cancel':
+      case 'bubble:commit':
+      case 'bubble:complete':
+      case 'bubble:error':
       case 'bubble:drag-hover':
       case 'bubble:drag-cancel':
       case 'bubble:drop-commit':
@@ -549,6 +569,18 @@ export class TransferEngine extends EventTarget {
 
   switchToRelay(reason = 'manual') {
     if (this.transportMode === 'relay' || !this.roomCode) return;
+    if (this.signalingOnly) {
+      // Cloudflare Worker is strictly signaling-only: attempt ICE restart instead of proxying files
+      if (this.pc && this._iceRestartAttempts < 3) {
+        this._iceRestartAttempts += 1;
+        try {
+          if (typeof this.pc.restartIce === 'function') this.pc.restartIce();
+          if (this.isInitiator) this._createAndSendOffer();
+        } catch {}
+        this.emit('bubble:error', { reason: `Direct WebRTC retry (${this._iceRestartAttempts}/3) — ${reason}` });
+      }
+      return;
+    }
     clearTimeout(this.p2pFallbackTimer);
     if (this.pc) {
       try { this.pc.close(); } catch {}
@@ -617,48 +649,89 @@ export class TransferEngine extends EventTarget {
     }
   }
 
+  _normalizeBubbleType(bubbleType) {
+    if (bubbleType === 'bubble:drag-hover') return 'bubble:hover';
+    if (bubbleType === 'bubble:drag-cancel') return 'bubble:cancel';
+    if (bubbleType === 'bubble:drop-commit') return 'bubble:commit';
+    return bubbleType;
+  }
+
   sendBubbleEvent(bubbleType, payload = {}) {
-    if (!['bubble:drag-hover', 'bubble:drag-cancel', 'bubble:drop-commit'].includes(bubbleType)) return;
+    const canonical = this._normalizeBubbleType(bubbleType);
+    const allowed = new Set([
+      'bubble:hover',
+      'bubble:heartbeat',
+      'bubble:cancel',
+      'bubble:commit',
+      'bubble:complete',
+      'bubble:error'
+    ]);
+    if (!allowed.has(canonical)) return;
     if (!this.roomCode) return;
-    const eventId = `b_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const safePayload = { ...payload, eventId };
+
+    const eventId = payload.eventId || `b_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const transferId = payload.transferId || payload.batchId || eventId;
+    const previewDataUrl = typeof payload.previewDataUrl === 'string'
+      ? payload.previewDataUrl
+      : (typeof payload.tinyPreviewBase64 === 'string' ? payload.tinyPreviewBase64 : '');
+
+    let safePayload = {
+      ...payload,
+      eventId,
+      transferId,
+      previewDataUrl: previewDataUrl.length <= 13000 ? previewDataUrl : ''
+    };
+    delete safePayload.tinyPreviewBase64;
+
+    // Enforce strict <15KB signaling limit on Cloudflare Worker WebSocket
+    if (JSON.stringify({ type: canonical, ...safePayload }).length > MAX_SIGNAL_BYTES - 128) {
+      safePayload = { ...safePayload, previewDataUrl: '' };
+    }
+
     if (this.e2ee && this.e2ee.isEstablished) {
-      this._sendPeerControl({ type: 'BUBBLE_SIGNAL', bubbleType, ...safePayload });
+      this._sendPeerControl({ type: 'BUBBLE_SIGNAL', bubbleType: canonical, ...safePayload });
     } else {
-      this._sendWs({ type: bubbleType, ...safePayload });
+      this._sendWs({ type: canonical, ...safePayload });
     }
   }
 
   _emitBubbleSignal(bubbleType, msg) {
     if (!msg) return;
+    const canonical = this._normalizeBubbleType(bubbleType);
     if (msg.eventId) {
       if (this._seenBubbleEvents.has(msg.eventId)) return;
       this._seenBubbleEvents.add(msg.eventId);
-      if (this._seenBubbleEvents.size > 200) {
+      if (this._seenBubbleEvents.size > 300) {
         const first = this._seenBubbleEvents.values().next().value;
         this._seenBubbleEvents.delete(first);
       }
     }
+    const rawPreview = typeof msg.previewDataUrl === 'string' && msg.previewDataUrl
+      ? msg.previewDataUrl
+      : (typeof msg.tinyPreviewBase64 === 'string' ? msg.tinyPreviewBase64 : '');
     const detail = {
+      transferId: msg.transferId ? String(msg.transferId).slice(0, 80) : (msg.batchId ? String(msg.batchId).slice(0, 80) : null),
       fileName: String(msg.fileName || '').slice(0, 180),
       fileSize: Number(msg.fileSize) || 0,
       fileType: String(msg.fileType || '').slice(0, 100),
-      tinyPreviewBase64: typeof msg.tinyPreviewBase64 === 'string' && msg.tinyPreviewBase64.length <= 24000
-        ? msg.tinyPreviewBase64
-        : '',
+      previewDataUrl: rawPreview.length <= 14000 ? rawPreview : '',
+      tinyPreviewBase64: rawPreview.length <= 14000 ? rawPreview : '',
       edge: msg.edge === 'left' || msg.edge === 'right' ? msg.edge : 'right',
       itemCount: Math.max(1, Number(msg.itemCount) || 1),
       totalSize: Number(msg.totalSize) || Number(msg.fileSize) || 0,
-      batchId: msg.batchId ? String(msg.batchId) : null
+      batchId: msg.batchId ? String(msg.batchId) : null,
+      sha256: typeof msg.sha256 === 'string' ? msg.sha256.slice(0, 64) : '',
+      sha256Verified: msg.sha256Verified === true ? true : (msg.sha256Verified === false ? false : null),
+      reason: msg.reason ? String(msg.reason).slice(0, 160) : ''
     };
-    if (bubbleType === 'bubble:drop-commit' && detail.batchId) {
+    if (canonical === 'bubble:commit' && detail.batchId) {
       this._pendingBubbleBatches.add(detail.batchId);
       if (this.incomingOffers.has(detail.batchId)) {
         this._pendingBubbleBatches.delete(detail.batchId);
         this.acceptIncomingBatch(detail.batchId, { hasUserGesture: false, preferFolder: false });
       }
     }
-    this.emit(bubbleType, detail);
+    this.emit(canonical, detail);
   }
 
   queueBubbleFiles(fileList) {
@@ -952,6 +1025,7 @@ export class TransferEngine extends EventTarget {
 
     let offset = item.resumeOffset || 0;
     item.sentBytes = offset;
+    const sha256 = offset === 0 ? new StreamingSha256() : null;
     const READ_BLOCK_SIZE = 1024 * 1024; // Read 1 MB per disk slice, stream in chunkSize frames
 
     const needsDrain = () => {
@@ -971,6 +1045,7 @@ export class TransferEngine extends EventTarget {
       const blockEnd = Math.min(offset + READ_BLOCK_SIZE, item.size);
       const blockBuffer = await item.file.slice(offset, blockEnd).arrayBuffer();
       const blockView = new Uint8Array(blockBuffer);
+      if (sha256) sha256.update(blockView);
       let pos = 0;
 
       while (pos < blockView.byteLength) {
@@ -998,13 +1073,15 @@ export class TransferEngine extends EventTarget {
       });
     }
 
+    const fileSha256 = sha256 ? sha256.digestHex() : '';
     // Wait for receiver to flush disk sink and ACK completion
     await new Promise((resolve) => {
       item.ackResolve = resolve;
       this._sendPeerControl({
         type: 'FILE_END',
         fileId: item.id,
-        totalBytes: item.size
+        totalBytes: item.size,
+        sha256: fileSha256
       });
     });
 
@@ -1012,7 +1089,7 @@ export class TransferEngine extends EventTarget {
       item.status = 'completed';
       item.completedAt = Date.now();
       this.emit('queue-updated', this.getQueueSnapshot());
-      this.emit('file-completed', { fileId: item.id, direction: 'send', name: item.name, size: item.size });
+      this.emit('file-completed', { fileId: item.id, direction: 'send', name: item.name, size: item.size, sha256: fileSha256 });
     }
   }
 
@@ -1051,11 +1128,13 @@ export class TransferEngine extends EventTarget {
         }
         break;
 
-      case 'BUBBLE_SIGNAL':
-        if (['bubble:drag-hover', 'bubble:drag-cancel', 'bubble:drop-commit'].includes(msg.bubbleType)) {
-          this._emitBubbleSignal(msg.bubbleType, msg);
+      case 'BUBBLE_SIGNAL': {
+        const norm = this._normalizeBubbleType(msg.bubbleType);
+        if (['bubble:hover', 'bubble:heartbeat', 'bubble:cancel', 'bubble:commit', 'bubble:complete', 'bubble:error'].includes(norm)) {
+          this._emitBubbleSignal(norm, msg);
         }
         break;
+      }
 
       case 'OFFER_BATCH': {
         const files = msg.files || [];
@@ -1274,11 +1353,15 @@ export class TransferEngine extends EventTarget {
 
       rec.status = 'active';
       const e2eeRef = this.e2ee;
+      const startOffset = Number(msg.offset) || 0;
+      const rxSha = startOffset === 0 ? new StreamingSha256() : null;
       const activeObj = {
         meta: { ...msg, id: msg.fileId },
         rec,
         sink,
-        receivedBytes: 0,
+        rxSha,
+        expectedSha256: '',
+        receivedBytes: startOffset,
         endSignalled: false,
         finalizing: false,
         enqueueWrite(buffer) {
@@ -1296,6 +1379,7 @@ export class TransferEngine extends EventTarget {
             } else if (e2eeRef && e2eeRef.isEstablished) {
               throw new Error('Unencrypted frame rejected in E2EE session');
             }
+            if (rxSha) rxSha.update(plainBuf);
             const plainLen = plainBuf.byteLength;
             await sink.write(plainBuf);
             activeObj.receivedBytes += plainLen;
@@ -1349,6 +1433,9 @@ export class TransferEngine extends EventTarget {
     if (!active || active.meta.id !== msg.fileId) return;
 
     active.endSignalled = true;
+    if (typeof msg.sha256 === 'string') {
+      active.expectedSha256 = msg.sha256.toLowerCase();
+    }
     if (Number.isFinite(msg.totalBytes) && msg.totalBytes >= 0) {
       active.meta.size = msg.totalBytes;
       active.rec.size = msg.totalBytes;
@@ -1364,16 +1451,40 @@ export class TransferEngine extends EventTarget {
     active.finalizing = true;
 
     await active.flush();
+    const actualSha256 = active.rxSha ? active.rxSha.digestHex() : '';
+    const sha256Verified = active.expectedSha256 && actualSha256
+      ? (active.expectedSha256 === actualSha256)
+      : null;
+
     const result = await active.sink.close();
-    active.rec.status = 'completed';
+    active.rec.status = sha256Verified === false ? 'failed' : 'completed';
+    active.rec.error = sha256Verified === false ? 'SHA-256 checksum mismatch' : null;
     active.rec.receivedBytes = active.meta.size;
     active.rec.autoSaved = Boolean(result && result.autoSaved);
     active.rec.savedResult = result;
+    active.rec.sha256 = actualSha256;
+    active.rec.sha256Verified = sha256Verified;
 
     if (this.activeReceive === active) {
       this.activeReceive = null;
     }
-    this._sendPeerControl({ type: 'FILE_ACK', fileId: active.meta.id });
+    this._sendPeerControl({
+      type: 'FILE_ACK',
+      fileId: active.meta.id,
+      sha256: actualSha256,
+      sha256Verified
+    });
+
+    if (active.rec.bubbleCommit) {
+      this.sendBubbleEvent(sha256Verified === false ? 'bubble:error' : 'bubble:complete', {
+        transferId: active.rec.batchId || active.meta.id,
+        fileName: active.meta.name,
+        fileSize: active.meta.size,
+        sha256: actualSha256,
+        sha256Verified,
+        reason: sha256Verified === false ? 'SHA-256 mismatch' : ''
+      });
+    }
 
     this.emit('queue-updated', this.getQueueSnapshot());
     this.emit('file-completed', {
@@ -1383,6 +1494,8 @@ export class TransferEngine extends EventTarget {
       size: active.meta.size,
       mimeType: active.meta.mimeType || 'application/octet-stream',
       isBubble: Boolean(active.rec.bubbleCommit),
+      sha256: actualSha256,
+      sha256Verified,
       result
     });
 

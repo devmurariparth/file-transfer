@@ -2,10 +2,13 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { WebSocket } = require('ws');
 
+const stateUrl = pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'bubble-state.js')).href;
+const shaUrl = pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'sha256.js')).href;
 const overlayUrl = pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'bubble-overlay.js')).href;
 const shareUrl = pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'bubble-share.js')).href;
 const { createAppServer: createDesktopServer } = require('../../file-transfer-desktop/server-core');
@@ -41,28 +44,85 @@ function connectWs(wsUrl) {
   });
 }
 
-test('Bubble Share edge detection thresholds (18% left/right)', async () => {
-  const { detectBubbleEdge, EDGE_THRESHOLD_RATIO } = await import(shareUrl);
-  assert.equal(EDGE_THRESHOLD_RATIO, 0.18);
-  assert.equal(detectBubbleEdge(0, 1000), 'left');
-  assert.equal(detectBubbleEdge(180, 1000), 'left');
-  assert.equal(detectBubbleEdge(181, 1000), null);
-  assert.equal(detectBubbleEdge(500, 1000), null);
-  assert.equal(detectBubbleEdge(819, 1000), null);
-  assert.equal(detectBubbleEdge(820, 1000), 'right');
-  assert.equal(detectBubbleEdge(1000, 1000), 'right');
-  assert.equal(detectBubbleEdge(50, 0), null);
+test('5-stage BubbleStateMachine enforces transitions and 3s hover watchdog auto-reset', async () => {
+  const { BubbleStateMachine, BUBBLE_STATES } = await import(stateUrl);
+  const events = [];
+  const sm = new BubbleStateMachine({
+    watchdogMs: 90,
+    cancelResetMs: 50,
+    onStateChange: (next, prev, meta) => events.push({ next, prev, reason: meta.reason || '' })
+  });
+
+  // Valid lift -> hover -> heartbeat kick -> watchdog timeout -> CANCELLED -> IDLE
+  assert.equal(sm.transition(BUBBLE_STATES.LIFTED, { transferId: 't1' }), true);
+  assert.equal(sm.transition(BUBBLE_STATES.EDGE_HOVER, { transferId: 't1', armWatchdog: true }), true);
+  // Invalid jump directly from EDGE_HOVER -> COMPLETED blocked
+  assert.equal(sm.transition(BUBBLE_STATES.COMPLETED), false);
+
+  await new Promise((r) => setTimeout(r, 55));
+  assert.equal(sm.kickWatchdog('t1'), true);
+  await new Promise((r) => setTimeout(r, 55));
+  assert.equal(sm.state, BUBBLE_STATES.EDGE_HOVER); // still alive because heartbeat kicked it
+
+  // Stop heartbeat -> watchdog auto-cancels and resets to IDLE
+  await new Promise((r) => setTimeout(r, 140));
+  assert.equal(sm.state, BUBBLE_STATES.IDLE);
+  assert.ok(events.some((e) => e.next === BUBBLE_STATES.CANCELLED && e.reason === 'hover-watchdog-timeout'));
+
+  // Full transfer flow
+  assert.equal(sm.transition(BUBBLE_STATES.EDGE_HOVER, { transferId: 't2', armWatchdog: false }), true);
+  assert.equal(sm.transition(BUBBLE_STATES.TRANSFERRING, { transferId: 't2' }), true);
+  assert.equal(sm.transition(BUBBLE_STATES.COMPLETED, { transferId: 't2' }), true);
+  assert.equal(sm.state, BUBBLE_STATES.COMPLETED);
+  sm.destroy();
 });
 
-test('Bubble Share thumbnail safety filter and compact byte formatting', async () => {
+test('Bubble Share edge detection (16% enter / 22% hysteresis cancel)', async () => {
+  const { detectEdgeZone, HOVER_EDGE_RATIO, CANCEL_EDGE_RATIO } = await import(stateUrl);
+  assert.equal(HOVER_EDGE_RATIO, 0.16);
+  assert.equal(CANCEL_EDGE_RATIO, 0.22);
+
+  assert.equal(detectEdgeZone(0, 1000, null), 'left');
+  assert.equal(detectEdgeZone(160, 1000, null), 'left');
+  assert.equal(detectEdgeZone(161, 1000, null), null);
+  // Hysteresis: while hovering left, stays armed until > 220px
+  assert.equal(detectEdgeZone(210, 1000, 'left'), 'left');
+  assert.equal(detectEdgeZone(221, 1000, 'left'), null);
+
+  assert.equal(detectEdgeZone(840, 1000, null), 'right');
+  assert.equal(detectEdgeZone(839, 1000, null), null);
+  assert.equal(detectEdgeZone(790, 1000, 'right'), 'right');
+  assert.equal(detectEdgeZone(779, 1000, 'right'), null);
+});
+
+test('StreamingSha256 matches Node crypto SHA-256 across empty, small, and chunked buffers', async () => {
+  const { StreamingSha256 } = await import(shaUrl);
+
+  assert.equal(
+    new StreamingSha256().digestHex(),
+    crypto.createHash('sha256').update(Buffer.alloc(0)).digest('hex')
+  );
+
+  const sample = crypto.randomBytes(130000);
+  const s = new StreamingSha256();
+  s.update(sample.subarray(0, 17));
+  s.update(sample.subarray(17, 65536));
+  s.update(sample.subarray(65536));
+  assert.equal(
+    s.digestHex(),
+    crypto.createHash('sha256').update(sample).digest('hex')
+  );
+});
+
+test('Bubble Share thumbnail safety filter (<16KB) and compact byte formatting', async () => {
   const { isSafeThumbnail, formatBytesCompact } = await import(overlayUrl);
 
+  assert.equal(isSafeThumbnail('data:image/webp;base64,UklGRg=='), true);
   assert.equal(isSafeThumbnail('data:image/jpeg;base64,/9j/4AAQ'), true);
   assert.equal(isSafeThumbnail('data:image/png;base64,iVBORw0KGgo='), true);
-  assert.equal(isSafeThumbnail('data:image/webp;base64,UklGRg=='), true);
   assert.equal(isSafeThumbnail('javascript:alert(1)'), false);
   assert.equal(isSafeThumbnail('data:image/svg+xml;base64,PHN2Zz4='), false);
-  assert.equal(isSafeThumbnail(`data:image/jpeg;base64,${'A'.repeat(25000)}`), false);
+  assert.equal(isSafeThumbnail(`data:image/webp;base64,${'A'.repeat(17000)}`), false);
   assert.equal(isSafeThumbnail(''), false);
 
   assert.equal(formatBytesCompact(0), '0 B');
@@ -89,7 +149,7 @@ test('Saved My Devices registry deduplicates, sanitizes codes, and caps at 10', 
   assert.equal(list[0].name, 'Device 11');
 });
 
-test('Desktop server-core.js forwards bubble:* events and drops oversized >48KB hover', async () => {
+test('Desktop server-core.js forwards canonical bubble:* events and rejects >15KB hover', async () => {
   const ctx = createDesktopServer();
   await new Promise((res) => ctx.server.listen(0, '127.0.0.1', res));
   const wsUrl = `ws://127.0.0.1:${ctx.server.address().port}`;
@@ -103,19 +163,28 @@ test('Desktop server-core.js forwards bubble:* events and drops oversized >48KB 
     await guest.nextMsg();
     await host.nextMsg();
 
-    host.sendJson({ type: 'bubble:drag-hover', fileName: 'clip.mp4', fileSize: 4096 });
+    host.sendJson({ type: 'bubble:hover', transferId: 't1', fileName: 'clip.mp4', fileSize: 4096, edge: 'right' });
     const hover = (await guest.nextMsg()).data;
-    assert.equal(hover.type, 'bubble:drag-hover');
-    assert.equal(hover.fileName, 'clip.mp4');
+    assert.equal(hover.type, 'bubble:hover');
+    assert.equal(hover.transferId, 't1');
 
-    host.sendJson({ type: 'bubble:drag-hover', fileName: 'too-big.png', tinyPreviewBase64: 'B'.repeat(50 * 1024) });
-    host.sendJson({ type: 'bubble:drag-cancel' });
+    host.sendJson({ type: 'bubble:heartbeat', transferId: 't1' });
+    const hb = (await guest.nextMsg()).data;
+    assert.equal(hb.type, 'bubble:heartbeat');
+
+    // >15KB hover is rejected with SIGNAL_TOO_LARGE back to sender
+    host.sendJson({ type: 'bubble:hover', transferId: 't2', fileName: 'huge.png', previewDataUrl: 'B'.repeat(16 * 1024) });
+    const err = (await host.nextMsg()).data;
+    assert.equal(err.type, 'bubble:error');
+    assert.equal(err.reason, 'SIGNAL_TOO_LARGE');
+
+    host.sendJson({ type: 'bubble:cancel', transferId: 't1' });
     const cancel = (await guest.nextMsg()).data;
-    assert.equal(cancel.type, 'bubble:drag-cancel');
+    assert.equal(cancel.type, 'bubble:cancel');
 
-    host.sendJson({ type: 'bubble:drop-commit', fileName: 'clip.mp4', edge: 'left', batchId: 'desk1' });
+    host.sendJson({ type: 'bubble:commit', transferId: 't1', fileName: 'clip.mp4', edge: 'left', batchId: 'desk1' });
     const commit = (await guest.nextMsg()).data;
-    assert.equal(commit.type, 'bubble:drop-commit');
+    assert.equal(commit.type, 'bubble:commit');
     assert.equal(commit.batchId, 'desk1');
   } finally {
     host.close();

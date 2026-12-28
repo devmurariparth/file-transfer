@@ -542,22 +542,32 @@ function setupEngineEvents() {
     }
   });
 
-  engine.addEventListener('bubble:drag-hover', (e) => {
+  engine.addEventListener('bubble:hover', (e) => {
     bubbleOverlay?.showDragHover(e.detail);
-    window.desktopApi?.sendBubbleEventToOverlay?.({ type: 'bubble:drag-hover', ...e.detail });
+    window.desktopApi?.sendBubbleEventToOverlay?.({ type: 'bubble:hover', ...e.detail });
   });
 
-  engine.addEventListener('bubble:drag-cancel', () => {
+  engine.addEventListener('bubble:heartbeat', (e) => {
+    bubbleOverlay?.kickHoverWatchdog(e.detail?.transferId);
+    window.desktopApi?.sendBubbleEventToOverlay?.({ type: 'bubble:heartbeat', ...e.detail });
+  });
+
+  engine.addEventListener('bubble:cancel', () => {
     bubbleOverlay?.hideDragHover();
-    window.desktopApi?.sendBubbleEventToOverlay?.({ type: 'bubble:drag-cancel' });
+    window.desktopApi?.sendBubbleEventToOverlay?.({ type: 'bubble:cancel' });
   });
 
-  engine.addEventListener('bubble:drop-commit', (e) => {
+  engine.addEventListener('bubble:commit', (e) => {
     bubbleRxLastBytes = 0;
     bubbleRxLastTs = 0;
     bubbleRxSpeedBps = 0;
     bubbleOverlay?.startTransfer(e.detail);
-    window.desktopApi?.sendBubbleEventToOverlay?.({ type: 'bubble:drop-commit', ...e.detail });
+    window.desktopApi?.sendBubbleEventToOverlay?.({ type: 'bubble:commit', ...e.detail });
+  });
+
+  engine.addEventListener('bubble:error', (e) => {
+    bubbleOverlay?.showError(e.detail?.reason || 'Transfer error');
+    window.desktopApi?.sendBubbleEventToOverlay?.({ type: 'bubble:error', reason: e.detail?.reason || 'Transfer error' });
   });
 
   engine.addEventListener('incoming-offer', (e) => {
@@ -580,7 +590,7 @@ function setupEngineEvents() {
   });
 
   engine.addEventListener('file-completed', (e) => {
-    const { fileId, direction, name, size, mimeType, isBubble, result } = e.detail;
+    const { fileId, direction, name, size, mimeType, isBubble, sha256, sha256Verified, result } = e.detail;
     if (direction === 'receive') {
       const completedPayload = {
         fileId,
@@ -588,16 +598,22 @@ function setupEngineEvents() {
         size: size || result?.file?.size || 0,
         mimeType: mimeType || result?.file?.type || 'application/octet-stream',
         file: result?.file || null,
+        filePath: result?.filePath || '',
+        sha256: sha256 || '',
+        sha256Verified,
         autoSaved: Boolean(result?.autoSaved)
       };
       if (isBubble || bubbleOverlay?.state === 'transferring') {
         bubbleOverlay?.showCompleted(completedPayload);
         window.desktopApi?.sendBubbleEventToOverlay?.({
-          type: 'bubble:completed',
+          type: 'bubble:complete',
           fileId,
           name: completedPayload.name,
           size: completedPayload.size,
           mimeType: completedPayload.mimeType,
+          filePath: completedPayload.filePath,
+          sha256: completedPayload.sha256,
+          sha256Verified: completedPayload.sha256Verified,
           autoSaved: completedPayload.autoSaved
         });
       }
@@ -964,9 +980,18 @@ async function init() {
     },
     onOpenFolder: (item) => {
       if (window.desktopApi?.openDownloadsFolder) {
-        window.desktopApi.openDownloadsFolder();
+        window.desktopApi.openDownloadsFolder(item.filePath || '');
       } else if (item.file) {
         triggerFileDownload(item.fileId, item.name, item.file);
+      }
+    },
+    onDragPillOut: (item) => {
+      if (window.desktopApi?.startFileDrag && item) {
+        window.desktopApi.startFileDrag({
+          fileId: item.fileId || '',
+          name: item.name || '',
+          filePath: item.filePath || ''
+        });
       }
     }
   });

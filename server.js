@@ -417,13 +417,20 @@ function createAppServer(options = {}) {
         'rtc-restart',
         'transport-mode',
         'relay-control',
+        'bubble:hover',
+        'bubble:heartbeat',
+        'bubble:cancel',
+        'bubble:commit',
+        'bubble:complete',
+        'bubble:error',
         'bubble:drag-hover',
         'bubble:drag-cancel',
         'bubble:drop-commit'
       ]);
 
       if (allowedRelayTypes.has(msg.type)) {
-        if (msg.type === 'bubble:drag-hover' && data.length > 48 * 1024) {
+        if ((msg.type === 'bubble:hover' || msg.type === 'bubble:drag-hover') && data.length > 15 * 1024) {
+          sendJson(ws, { type: 'bubble:error', transferId: msg.transferId || null, reason: 'SIGNAL_TOO_LARGE' });
           return;
         }
         const room = ws.roomCode ? rooms.get(ws.roomCode) : null;

@@ -22,17 +22,23 @@
           bridge.setOverlayInteractive(Boolean(active));
         }
       },
-      onOpenFolder: () => {
-        if (bridge?.openDownloadsFolder) bridge.openDownloadsFolder();
+      onOpenFolder: (item) => {
+        if (bridge?.openDownloadsFolder) {
+          bridge.openDownloadsFolder(item?.filePath || '');
+        }
       },
       onSave: (item) => {
-        if (bridge?.openDownloadsFolder && item.autoSaved) {
-          bridge.openDownloadsFolder();
+        if (bridge?.openDownloadsFolder && (item?.filePath || item?.autoSaved)) {
+          bridge.openDownloadsFolder(item?.filePath || '');
         }
       },
       onDragPillOut: (item) => {
         if (bridge?.startFileDrag && item) {
-          bridge.startFileDrag({ fileId: item.fileId || '', name: item.name || '' });
+          bridge.startFileDrag({
+            fileId: item.fileId || '',
+            name: item.name || '',
+            filePath: item.filePath || ''
+          });
         }
       }
     });
@@ -40,20 +46,30 @@
     function handleBubbleEvent(payload) {
       if (!payload || !payload.type) return;
       switch (payload.type) {
+        case 'bubble:hover':
         case 'bubble:drag-hover':
           overlay.showDragHover(payload);
           break;
+        case 'bubble:heartbeat':
+          overlay.kickHoverWatchdog(payload.transferId);
+          break;
+        case 'bubble:cancel':
         case 'bubble:drag-cancel':
           overlay.hideDragHover();
           break;
+        case 'bubble:commit':
         case 'bubble:drop-commit':
           overlay.startTransfer(payload);
           break;
         case 'bubble:progress':
           overlay.updateProgress(payload);
           break;
+        case 'bubble:complete':
         case 'bubble:completed':
           overlay.showCompleted(payload);
+          break;
+        case 'bubble:error':
+          overlay.showError(payload.reason || 'Transfer error');
           break;
         case 'bubble:dismiss':
           overlay.dismiss();

@@ -1,6 +1,6 @@
 {
   "name": "file-transfer-gujarati",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "ફાઇલ ટ્રાન્સફર - Fast cross-device, long-distance P2P & streaming relay web app for transferring multi-GB files with a 6-digit code.",
   "main": "server.js",
   "scripts": {

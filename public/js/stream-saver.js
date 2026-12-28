@@ -55,6 +55,7 @@ export class AdaptiveStreamSaver {
   }
 
   getBestAvailableDescription() {
+    if (typeof window !== 'undefined' && window.desktopApi?.openDiskSink) return 'tauri-disk';
     if (this.directoryHandle) return 'fs-dir';
     if (this.swReady) return 'sw-stream';
     if (this.opfsSupported) return 'opfs-worker';
@@ -152,6 +153,37 @@ export class AdaptiveStreamSaver {
       onBackpressure = () => {},
       onCancelled = () => {}
     } = options;
+
+    // 0. Tauri v2 Native Streaming Disk Sink (zero-RAM straight to Downloads/FileTransfer)
+    if (typeof window !== 'undefined' && window.desktopApi?.openDiskSink) {
+      try {
+        const opened = await window.desktopApi.openDiskSink({
+          fileId: meta.id,
+          fileName: meta.name
+        });
+        if (opened && opened.filePath) {
+          return {
+            kind: 'tauri-disk',
+            filePath: opened.filePath,
+            write: async (buffer) => {
+              const u8 = buffer instanceof Uint8Array
+                ? buffer
+                : new Uint8Array(buffer);
+              await window.desktopApi.writeDiskChunk(meta.id, Array.from(u8));
+            },
+            close: async () => {
+              const finalPath = await window.desktopApi.closeDiskSink(meta.id);
+              return { autoSaved: true, filePath: finalPath || opened.filePath, sinkKind: 'tauri-disk' };
+            },
+            abort: async () => {
+              await window.desktopApi.abortDiskSink(meta.id).catch(() => {});
+            }
+          };
+        }
+      } catch {
+        // Fallback to browser streaming sinks if native disk open fails
+      }
+    }
 
     // 1. Pre-selected Save Folder (Desktop Chromium): zero prompt, zero RAM
     if (this.directoryHandle) {

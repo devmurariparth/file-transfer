@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 const ROOM_IDLE_TTL_MS = 60 * 60 * 1000;
+const MAX_SIGNAL_BYTES = 15 * 1024; // Strict <15KB signaling-only limit (no file payloads through Workers)
 const RELAY_ALLOWED_TYPES = new Set([
   "rtc-offer",
   "rtc-answer",
@@ -8,6 +9,12 @@ const RELAY_ALLOWED_TYPES = new Set([
   "rtc-restart",
   "transport-mode",
   "relay-control",
+  "bubble:hover",
+  "bubble:heartbeat",
+  "bubble:cancel",
+  "bubble:commit",
+  "bubble:complete",
+  "bubble:error",
   "bubble:drag-hover",
   "bubble:drag-cancel",
   "bubble:drop-commit"
@@ -250,16 +257,15 @@ export class TransferSignalHub extends DurableObject {
   }
 
   async webSocketMessage(ws, message) {
+    // Strictly signaling-only: NEVER proxy binary file payloads through Cloudflare Workers
     if (typeof message !== "string") {
-      const att = this.getAttachment(ws);
-      const partner = this.getPartnerSocket(ws);
-      if (partner && partner.readyState === WebSocket.OPEN) {
-        try {
-          partner.send(message);
-          this.touchRoom(att.roomCode);
-        } catch (err) {
-          console.error(JSON.stringify({ event: "relay_binary_error", error: String(err) }));
-        }
+      try {
+        ws.send(safeJson({
+          type: "relay-disabled",
+          reason: "Cloudflare Worker is signaling-only (<15KB). Stream files over WebRTC RTCDataChannel."
+        }));
+      } catch {
+        // ignore if socket closed
       }
       return;
     }
@@ -397,7 +403,11 @@ export class TransferSignalHub extends DurableObject {
     }
 
     if (RELAY_ALLOWED_TYPES.has(msg.type)) {
-      if (msg.type === "bubble:drag-hover" && message.length > 48 * 1024) {
+      if (msg.type.startsWith("bubble:") && message.length > MAX_SIGNAL_BYTES) {
+        ws.send(safeJson({ type: "bubble:error", transferId: msg.transferId || null, reason: "SIGNAL_TOO_LARGE" }));
+        return;
+      }
+      if (message.length > 64 * 1024) {
         return;
       }
       const partner = this.getPartnerSocket(ws);
@@ -519,8 +529,10 @@ export default {
           app: "FILE TRANSFER",
           engine: "cloudflare-workers-apac",
           webrtcSignaling: true,
+          signalingOnly: true,
+          maxSignalBytes: MAX_SIGNAL_BYTES,
           turnEnabled: hasTurn,
-          relayFallbackEnabled: true
+          relayFallbackEnabled: false
         },
         { headers: corsHeaders() }
       );

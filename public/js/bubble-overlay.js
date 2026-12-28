@@ -1,14 +1,20 @@
-/* Modular, Transparent-Background-Ready Bubble Share Receiver Overlay:
- * - Floating Liquid Glass Preview Card (bubble:drag-hover / cancel)
- * - 60fps Translucent Floating Glass Bubbles Canvas (auto-simplified in Performance Mode)
- * - Top-Center Dynamic Island Liquid Glass Pill (Live Progress -> Completed w/ Drag, Preview, Save/Open Folder)
- * - Instant Liquid Glass Lightbox Modal (Images, Videos, PDFs, Text)
- *
- * Works standalone inside PWA/Web, Electron transparent overlay window, or Tauri alwaysOnTop overlay.
+/* Modular Transparent-Ready Bubble Share Receiver Overlay:
+ * - Strict 5-stage state machine (IDLE -> EDGE_HOVER -> TRANSFERRING -> COMPLETED, CANCELLED/ERROR -> IDLE)
+ * - 3s hover watchdog auto-dismiss if sender disconnects or drops touch unexpectedly
+ * - Full-viewport blue glass tint (rgba(15, 95, 220, 0.18)) + 60fps 3D glossy soap/glass bubbles canvas
+ * - Spring-animated Center Floating Preview Card + dark frosted status pill (Preview -> Receiving w/ progress & MB/s)
+ * - Top-Center Dynamic Island Pill (Drag the pill, Preview lightbox, bright white Open folder)
  */
 'use strict';
 
-const SAFE_DATA_IMAGE_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+import {
+  BubbleStateMachine,
+  BUBBLE_STATES,
+  HOVER_WATCHDOG_MS,
+  MAX_PREVIEW_BYTES
+} from './bubble-state.js';
+
+const SAFE_DATA_IMAGE_RE = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/;
 const RING_RADIUS = 16;
 const RING_CIRC = 2 * Math.PI * RING_RADIUS;
 
@@ -26,39 +32,74 @@ export function formatBytesCompact(bytes) {
 }
 
 export function isSafeThumbnail(src) {
-  return typeof src === 'string' && src.length <= 24000 && SAFE_DATA_IMAGE_RE.test(src);
+  return typeof src === 'string' && src.length <= 16000 && SAFE_DATA_IMAGE_RE.test(src);
 }
 
 /**
- * Generates an offscreen <canvas> JPEG thumbnail strictly under 15 KB base64
+ * Generates an OffscreenCanvas (fallback <canvas>) WebP/JPEG thumbnail strictly <12KB
  * without blocking pointer/touch drag frames.
  */
-export async function generateTinyThumbnail(file, maxBytes = 15000) {
+export async function generateTinyThumbnail(file, maxBytes = MAX_PREVIEW_BYTES) {
   if (!file || typeof document === 'undefined') return '';
   const type = String(file.type || '');
   if (!type.startsWith('image/') && !type.startsWith('video/')) return '';
 
-  const drawToTinyJpeg = (source, srcW, srcH) => {
+  const encodeCanvas = async (source, srcW, srcH) => {
     if (!srcW || !srcH) return '';
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return '';
-
     const attempts = [
-      { maxDim: 180, quality: 0.68 },
-      { maxDim: 140, quality: 0.56 },
-      { maxDim: 108, quality: 0.45 },
-      { maxDim: 84, quality: 0.36 }
+      { maxDim: 168, quality: 0.66 },
+      { maxDim: 132, quality: 0.56 },
+      { maxDim: 104, quality: 0.44 },
+      { maxDim: 80, quality: 0.34 }
     ];
 
     for (const { maxDim, quality } of attempts) {
       const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
-      canvas.width = Math.max(16, Math.round(srcW * scale));
-      canvas.height = Math.max(16, Math.round(srcH * scale));
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
-      const url = canvas.toDataURL('image/jpeg', quality);
-      if (url.length <= maxBytes) return url;
+      const tw = Math.max(16, Math.round(srcW * scale));
+      const th = Math.max(16, Math.round(srcH * scale));
+
+      if (typeof OffscreenCanvas !== 'undefined') {
+        try {
+          const oc = new OffscreenCanvas(tw, th);
+          const ctx = oc.getContext('2d');
+          if (ctx) {
+            ctx.clearRect(0, 0, tw, th);
+            ctx.drawImage(source, 0, 0, tw, th);
+            const formats = ['image/webp', 'image/jpeg'];
+            for (const mime of formats) {
+              try {
+                const blob = await oc.convertToBlob({ type: mime, quality });
+                if (blob && blob.size > 0 && blob.size * 1.38 < maxBytes) {
+                  const dataUrl = await new Promise((resolve) => {
+                    const reader = new FileReader();
+                    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+                    reader.onerror = () => resolve('');
+                    reader.readAsDataURL(blob);
+                  });
+                  if (dataUrl && dataUrl.length <= maxBytes && isSafeThumbnail(dataUrl)) {
+                    return dataUrl;
+                  }
+                }
+              } catch {
+                // try next mime
+              }
+            }
+          }
+        } catch {
+          // fallback to DOM canvas below
+        }
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = tw;
+      canvas.height = th;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return '';
+      ctx.drawImage(source, 0, 0, tw, th);
+      for (const mime of ['image/webp', 'image/jpeg']) {
+        const url = canvas.toDataURL(mime, quality);
+        if (url.length <= maxBytes && isSafeThumbnail(url)) return url;
+      }
     }
     return '';
   };
@@ -67,30 +108,26 @@ export async function generateTinyThumbnail(file, maxBytes = 15000) {
     if (typeof createImageBitmap === 'function') {
       try {
         const bitmap = await createImageBitmap(file);
-        const result = drawToTinyJpeg(bitmap, bitmap.width, bitmap.height);
+        const result = await encodeCanvas(bitmap, bitmap.width, bitmap.height);
         bitmap.close?.();
         return result;
       } catch {
-        // Fallback to Image element below
+        // fallback below
       }
     }
     return new Promise((resolve) => {
       const url = URL.createObjectURL(file);
       const img = new Image();
-      img.onload = () => {
-        const out = drawToTinyJpeg(img, img.naturalWidth, img.naturalHeight);
+      img.onload = async () => {
+        const out = await encodeCanvas(img, img.naturalWidth, img.naturalHeight);
         URL.revokeObjectURL(url);
         resolve(out);
       };
-      img.onerror = () => {
-        URL.revokeObjectURL(url);
-        resolve('');
-      };
+      img.onerror = () => { URL.revokeObjectURL(url); resolve(''); };
       img.src = url;
     });
   }
 
-  // Video first-frame thumbnail
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
     const video = document.createElement('video');
@@ -107,157 +144,165 @@ export async function generateTinyThumbnail(file, maxBytes = 15000) {
       try {
         video.currentTime = Math.min(0.2, (video.duration || 0) * 0.1);
       } catch {
-        done(drawToTinyJpeg(video, video.videoWidth, video.videoHeight));
+        encodeCanvas(video, video.videoWidth, video.videoHeight).then(done);
       }
     };
     video.onseeked = () => {
-      done(drawToTinyJpeg(video, video.videoWidth, video.videoHeight));
+      encodeCanvas(video, video.videoWidth, video.videoHeight).then(done);
     };
     video.onerror = () => done('');
     video.src = url;
   });
 }
 
-function createMediaSvg(mimeType = '') {
+function makeSvg(paths, viewBox = '0 0 24 24', cls = '') {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('viewBox', viewBox);
   svg.setAttribute('fill', 'none');
   svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '1.9');
+  svg.setAttribute('stroke-width', '2');
   svg.setAttribute('stroke-linecap', 'round');
   svg.setAttribute('stroke-linejoin', 'round');
-
-  const path = document.createElementNS(ns, 'path');
-  if (mimeType.startsWith('image/')) {
-    const rect = document.createElementNS(ns, 'rect');
-    rect.setAttribute('x', '3'); rect.setAttribute('y', '3');
-    rect.setAttribute('width', '18'); rect.setAttribute('height', '18'); rect.setAttribute('rx', '3');
-    const c = document.createElementNS(ns, 'circle');
-    c.setAttribute('cx', '8.5'); c.setAttribute('cy', '8.5'); c.setAttribute('r', '1.5');
-    path.setAttribute('d', 'M21 15l-5-5L5 21');
-    svg.append(rect, c, path);
-  } else if (mimeType.startsWith('video/')) {
-    const rect = document.createElementNS(ns, 'rect');
-    rect.setAttribute('x', '2'); rect.setAttribute('y', '5');
-    rect.setAttribute('width', '15'); rect.setAttribute('height', '14'); rect.setAttribute('rx', '2');
-    path.setAttribute('d', 'M17 10l5-3v10l-5-3z');
-    svg.append(rect, path);
-  } else {
-    path.setAttribute('d', 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z');
-    const poly = document.createElementNS(ns, 'polyline');
-    poly.setAttribute('points', '14 2 14 8 20 8');
-    svg.append(path, poly);
+  if (cls) svg.setAttribute('class', cls);
+  for (const [tag, attrs] of paths) {
+    const node = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    svg.appendChild(node);
   }
   return svg;
 }
 
-function createSmallIcon(kind) {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2.2');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-
-  const p = document.createElementNS(ns, 'path');
-  if (kind === 'check') {
-    p.setAttribute('d', 'M20 6L9 17l-5-5');
-    svg.appendChild(p);
-  } else if (kind === 'drag') {
-    p.setAttribute('d', 'M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20');
-    svg.appendChild(p);
-  } else if (kind === 'eye') {
-    p.setAttribute('d', 'M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z');
-    const c = document.createElementNS(ns, 'circle');
-    c.setAttribute('cx', '12'); c.setAttribute('cy', '12'); c.setAttribute('r', '3');
-    svg.append(p, c);
-  } else if (kind === 'save') {
-    p.setAttribute('d', 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3');
-    svg.appendChild(p);
+function createMediaSvg(fileType = '') {
+  if (fileType.startsWith('video/')) {
+    return makeSvg([
+      ['rect', { x: 2, y: 5, width: 15, height: 14, rx: 2.5 }],
+      ['path', { d: 'M17 10l5-3v10l-5-3z' }]
+    ]);
   }
-  return svg;
+  if (fileType.startsWith('image/')) {
+    return makeSvg([
+      ['rect', { x: 3, y: 3, width: 18, height: 18, rx: 3 }],
+      ['circle', { cx: 8.5, cy: 8.5, r: 1.5 }],
+      ['polyline', { points: '21 15 16 10 5 21' }]
+    ]);
+  }
+  return makeSvg([
+    ['path', { d: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z' }],
+    ['polyline', { points: '14 2 14 8 20 8' }]
+  ]);
 }
 
 export class BubbleReceiverOverlay {
-  constructor(options = {}) {
-    this.mountTarget = options.mountTarget || document.body;
-    this.desktopMode = Boolean(options.desktopMode);
-    this.onSave = options.onSave || null;
-    this.onOpenFolder = options.onOpenFolder || null;
-    this.onInteractiveChange = options.onInteractiveChange || null;
-    this.onDragPillOut = options.onDragPillOut || null;
-    this.performanceMode = Boolean(
-      options.performanceMode ??
-      (typeof localStorage !== 'undefined' && localStorage.getItem('ft_bubble_perf_mode') === '1')
-    );
+  constructor({
+    mountTarget = document.body,
+    desktopMode = false,
+    watchdogMs = HOVER_WATCHDOG_MS,
+    onSave = null,
+    onOpenFolder = null,
+    onDragPillOut = null,
+    onInteractiveChange = null
+  } = {}) {
+    this.mountTarget = mountTarget;
+    this.desktopMode = Boolean(desktopMode);
+    this.onSave = onSave;
+    this.onOpenFolder = onOpenFolder;
+    this.onDragPillOut = onDragPillOut;
+    this.onInteractiveChange = onInteractiveChange;
 
-    this.state = 'idle'; // 'idle' | 'hover' | 'transferring' | 'completed'
-    this.completedItem = null; // { fileId, name, size, mimeType, file, objectUrl, autoSaved }
+    this.performanceMode = typeof localStorage !== 'undefined' && localStorage.getItem('ft_bubble_perf_mode') === '1';
+    this.completedItem = null;
     this.previewUrl = null;
-    this._rafId = null;
-    this._bubbles = [];
+    this.activeFileName = '';
     this._bubbleRunning = false;
+    this._rafId = null;
     this._lastFrameTs = 0;
+    this._bubbles = [];
+
+    this.machine = new BubbleStateMachine({
+      watchdogMs,
+      onStateChange: (next, _prev, meta) => {
+        if (next === BUBBLE_STATES.CANCELLED && meta.reason === 'hover-watchdog-timeout') {
+          this._fadeOutScene(250);
+        }
+      }
+    });
 
     this._buildDom();
     this._bindEvents();
   }
 
+  get state() {
+    const s = this.machine.state;
+    if (s === BUBBLE_STATES.EDGE_HOVER) return 'hover';
+    if (s === BUBBLE_STATES.TRANSFERRING) return 'transferring';
+    if (s === BUBBLE_STATES.COMPLETED) return 'completed';
+    return 'idle';
+  }
+
   _buildDom() {
     const root = document.createElement('div');
     root.className = 'bs-overlay-root';
-    root.setAttribute('data-bubble-overlay', '1');
+    root.setAttribute('aria-live', 'polite');
 
-    // Bubbles Canvas (60fps) + Perf-Mode lightweight fallback
+    // Full-viewport subtle blue glass tint
+    this.tint = document.createElement('div');
+    this.tint.className = 'bs-screen-tint';
+
+    // 60fps 3D Glossy Translucent Bubbles Canvas
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'bs-bubbles-canvas';
-    this.canvas.setAttribute('aria-hidden', 'true');
+
+    // Lightweight CSS ambient fallback when Perf Mode / reduced-motion is enabled
     this.perfAmbient = document.createElement('div');
     this.perfAmbient.className = 'bs-perf-ambient';
 
-    // Center Liquid Glass Preview Card
+    // Center Floating Preview Stage (Preview Card + dark frosted status pill underneath)
+    this.centerStage = document.createElement('div');
+    this.centerStage.className = 'bs-center-stage';
+
     this.previewCard = document.createElement('div');
     this.previewCard.className = 'bs-preview-card';
-    this.previewCard.setAttribute('role', 'status');
-    this.previewCard.setAttribute('aria-live', 'polite');
-
-    this.previewKicker = document.createElement('span');
-    this.previewKicker.className = 'bs-preview-kicker';
-    this.previewKicker.textContent = 'Incoming Bubble';
-
     this.previewMedia = document.createElement('div');
     this.previewMedia.className = 'bs-preview-media';
+    this.previewCard.appendChild(this.previewMedia);
 
-    this.previewName = document.createElement('div');
-    this.previewName.className = 'bs-preview-name';
+    this.centerPill = document.createElement('div');
+    this.centerPill.className = 'bs-center-pill';
+    this.centerPillFill = document.createElement('div');
+    this.centerPillFill.className = 'bs-center-pill-fill';
+    this.centerPillInner = document.createElement('div');
+    this.centerPillInner.className = 'bs-center-pill-inner';
+    this.centerDot = document.createElement('span');
+    this.centerDot.className = 'bs-status-dot';
+    this.centerModeText = document.createElement('strong');
+    this.centerModeText.textContent = 'Preview';
+    this.centerFileText = document.createElement('span');
+    this.centerFileText.className = 'bs-center-file';
+    this.centerMetaText = document.createElement('span');
+    this.centerMetaText.className = 'bs-center-meta';
+    this.centerPillInner.append(this.centerDot, this.centerModeText, this.centerFileText, this.centerMetaText);
+    this.centerPill.append(this.centerPillFill, this.centerPillInner);
 
-    this.previewMeta = document.createElement('div');
-    this.previewMeta.className = 'bs-preview-meta';
-
-    this.previewCard.append(this.previewKicker, this.previewMedia, this.previewName, this.previewMeta);
+    this.centerStage.append(this.previewCard, this.centerPill);
 
     // Top-Center Dynamic Island Liquid Glass Pill
     this.island = document.createElement('div');
     this.island.className = 'bs-island';
-    this.island.setAttribute('role', 'region');
-    this.island.setAttribute('aria-label', 'Bubble Share Transfer Status');
 
-    this.islandRow = document.createElement('div');
-    this.islandRow.className = 'bs-island-row';
+    const row = document.createElement('div');
+    row.className = 'bs-island-row';
 
     this.ringWrap = document.createElement('div');
     this.ringWrap.className = 'bs-island-ring-wrap';
-    const ns = 'http://www.w3.org/2000/svg';
-    const ringSvg = document.createElementNS(ns, 'svg');
+    const svgNs = 'http://www.w3.org/2000/svg';
+    const ringSvg = document.createElementNS(svgNs, 'svg');
     ringSvg.setAttribute('class', 'bs-island-ring');
     ringSvg.setAttribute('viewBox', '0 0 38 38');
-    const track = document.createElementNS(ns, 'circle');
+    const track = document.createElementNS(svgNs, 'circle');
     track.setAttribute('class', 'bs-ring-track');
     track.setAttribute('cx', '19'); track.setAttribute('cy', '19'); track.setAttribute('r', String(RING_RADIUS));
-    this.ringFill = document.createElementNS(ns, 'circle');
+    this.ringFill = document.createElementNS(svgNs, 'circle');
     this.ringFill.setAttribute('class', 'bs-ring-fill');
     this.ringFill.setAttribute('cx', '19'); this.ringFill.setAttribute('cy', '19'); this.ringFill.setAttribute('r', String(RING_RADIUS));
     this.ringFill.setAttribute('stroke-dasharray', String(RING_CIRC));
@@ -269,19 +314,19 @@ export class BubbleReceiverOverlay {
     this.ringWrap.append(ringSvg, this.ringPct);
 
     this.checkBadge = document.createElement('div');
-    this.checkBadge.className = 'bs-island-check hidden';
-    this.checkBadge.appendChild(createSmallIcon('check'));
+    this.checkBadge.className = 'bs-check-badge hidden';
+    this.checkBadge.appendChild(makeSvg([['polyline', { points: '20 6 9 17 4 12' }]]));
 
-    const info = document.createElement('div');
-    info.className = 'bs-island-info';
+    const textWrap = document.createElement('div');
+    textWrap.className = 'bs-island-text';
     this.islandTitle = document.createElement('div');
     this.islandTitle.className = 'bs-island-title';
-    this.islandSub = document.createElement('div');
-    this.islandSub.className = 'bs-island-sub';
+    const subRow = document.createElement('div');
+    subRow.className = 'bs-island-sub';
     this.islandSubLeft = document.createElement('span');
     this.islandSubRight = document.createElement('span');
-    this.islandSub.append(this.islandSubLeft, this.islandSubRight);
-    info.append(this.islandTitle, this.islandSub);
+    subRow.append(this.islandSubLeft, this.islandSubRight);
+    textWrap.append(this.islandTitle, subRow);
 
     this.closeBtn = document.createElement('button');
     this.closeBtn.type = 'button';
@@ -289,7 +334,7 @@ export class BubbleReceiverOverlay {
     this.closeBtn.setAttribute('aria-label', 'Dismiss');
     this.closeBtn.textContent = '×';
 
-    this.islandRow.append(this.ringWrap, this.checkBadge, info, this.closeBtn);
+    row.append(this.ringWrap, this.checkBadge, textWrap, this.closeBtn);
 
     this.barWrap = document.createElement('div');
     this.barWrap.className = 'bs-island-bar';
@@ -300,27 +345,52 @@ export class BubbleReceiverOverlay {
     this.actionsRow = document.createElement('div');
     this.actionsRow.className = 'bs-island-actions hidden';
 
+    // 1. Drag the pill (drag-grip icon)
     this.dragPillBtn = document.createElement('button');
     this.dragPillBtn.type = 'button';
     this.dragPillBtn.className = 'bs-pill-btn bs-pill-btn--drag';
     this.dragPillBtn.draggable = true;
-    this.dragPillBtn.append(createSmallIcon('drag'), document.createTextNode('Drag the pill'));
+    this.dragPillBtn.append(
+      makeSvg([
+        ['circle', { cx: 9, cy: 6, r: 1 }],
+        ['circle', { cx: 15, cy: 6, r: 1 }],
+        ['circle', { cx: 9, cy: 12, r: 1 }],
+        ['circle', { cx: 15, cy: 12, r: 1 }],
+        ['circle', { cx: 9, cy: 18, r: 1 }],
+        ['circle', { cx: 15, cy: 18, r: 1 }]
+      ]),
+      document.createTextNode('Drag the pill')
+    );
 
+    // 2. Preview
     this.previewBtn = document.createElement('button');
     this.previewBtn.type = 'button';
     this.previewBtn.className = 'bs-pill-btn';
-    this.previewBtn.append(createSmallIcon('eye'), document.createTextNode('Preview'));
+    this.previewBtn.append(
+      makeSvg([
+        ['path', { d: 'M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z' }],
+        ['circle', { cx: 12, cy: 12, r: 3 }]
+      ]),
+      document.createTextNode('Preview')
+    );
 
-    this.saveBtn = document.createElement('button');
-    this.saveBtn.type = 'button';
-    this.saveBtn.className = 'bs-pill-btn bs-pill-btn--primary';
-    this.saveBtnLabel = document.createTextNode('Save');
-    this.saveBtn.append(createSmallIcon('save'), this.saveBtnLabel);
+    // 3. Open folder (bright white primary pill button)
+    this.openFolderBtn = document.createElement('button');
+    this.openFolderBtn.type = 'button';
+    this.openFolderBtn.className = 'bs-pill-btn bs-pill-btn--white';
+    this.openFolderLabel = document.createElement('span');
+    this.openFolderLabel.textContent = 'Open folder';
+    this.openFolderBtn.append(
+      makeSvg([
+        ['path', { d: 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z' }]
+      ]),
+      this.openFolderLabel
+    );
 
-    this.actionsRow.append(this.dragPillBtn, this.previewBtn, this.saveBtn);
-    this.island.append(this.islandRow, this.barWrap, this.actionsRow);
+    this.actionsRow.append(this.dragPillBtn, this.previewBtn, this.openFolderBtn);
+    this.island.append(row, this.barWrap, this.actionsRow);
 
-    // Instant Liquid Glass Preview Lightbox Modal
+    // Full-screen Liquid Glass Preview Lightbox
     this.lightbox = document.createElement('div');
     this.lightbox.className = 'bs-lightbox';
     this.lightbox.setAttribute('role', 'dialog');
@@ -328,7 +398,6 @@ export class BubbleReceiverOverlay {
 
     const lbPanel = document.createElement('div');
     lbPanel.className = 'bs-lightbox-panel';
-
     const lbHead = document.createElement('div');
     lbHead.className = 'bs-lightbox-head';
     this.lbTitle = document.createElement('div');
@@ -339,23 +408,20 @@ export class BubbleReceiverOverlay {
     this.lbCloseBtn.setAttribute('aria-label', 'Close preview');
     this.lbCloseBtn.textContent = '×';
     lbHead.append(this.lbTitle, this.lbCloseBtn);
-
     this.lbBody = document.createElement('div');
     this.lbBody.className = 'bs-lightbox-body';
-
     const lbFoot = document.createElement('div');
     lbFoot.className = 'bs-lightbox-foot';
     this.lbSaveBtn = document.createElement('button');
     this.lbSaveBtn.type = 'button';
-    this.lbSaveBtn.className = 'bs-pill-btn bs-pill-btn--primary';
+    this.lbSaveBtn.className = 'bs-pill-btn bs-pill-btn--white';
     this.lbSaveBtn.style.flex = '0 0 auto';
-    this.lbSaveBtn.append(createSmallIcon('save'), document.createTextNode('Save / Open Folder'));
+    this.lbSaveBtn.textContent = 'Open folder';
     lbFoot.appendChild(this.lbSaveBtn);
-
     lbPanel.append(lbHead, this.lbBody, lbFoot);
     this.lightbox.appendChild(lbPanel);
 
-    root.append(this.canvas, this.perfAmbient, this.previewCard, this.island, this.lightbox);
+    root.append(this.tint, this.canvas, this.perfAmbient, this.centerStage, this.island, this.lightbox);
     this.root = root;
     this.mountTarget.appendChild(root);
   }
@@ -368,20 +434,18 @@ export class BubbleReceiverOverlay {
       if (e.target === this.lightbox) this.closePreviewLightbox();
     });
 
-    const handleSaveAction = () => {
+    const handleOpenOrSave = () => {
       if (!this.completedItem) return;
-      if (this.desktopMode || this.completedItem.autoSaved) {
-        if (this.onOpenFolder) {
-          this.onOpenFolder(this.completedItem);
-          return;
-        }
+      if ((this.desktopMode || this.completedItem.filePath || this.completedItem.autoSaved) && this.onOpenFolder) {
+        this.onOpenFolder(this.completedItem);
+        return;
       }
       if (this.onSave) this.onSave(this.completedItem);
     };
-    this.saveBtn.addEventListener('click', handleSaveAction);
-    this.lbSaveBtn.addEventListener('click', handleSaveAction);
+    this.openFolderBtn.addEventListener('click', handleOpenOrSave);
+    this.lbSaveBtn.addEventListener('click', handleOpenOrSave);
 
-    // Draggable pill handle: HTML5 DownloadURL + native desktop drag-out + touch drag-to-save
+    // Native OS file drag-out (Windows Tauri tauri-plugin-drag / Electron startDrag) + Web fallback
     this.dragPillBtn.addEventListener('dragstart', (e) => {
       const item = this.completedItem;
       if (!item) return;
@@ -397,13 +461,17 @@ export class BubbleReceiverOverlay {
           e.dataTransfer.setData('text/plain', item.name || 'file');
           e.dataTransfer.effectAllowed = 'copy';
         } catch {
-          // Safari/mobile may restrict DownloadURL
+          // ignore on restricted mobile browsers
         }
       }
     });
 
     let pillStart = null;
     this.dragPillBtn.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && this.completedItem?.filePath && this.onDragPillOut) {
+        this.onDragPillOut(this.completedItem, e);
+        return;
+      }
       if (e.pointerType === 'mouse' && this.dragPillBtn.draggable) return;
       pillStart = { x: e.clientX, y: e.clientY };
       this.island.classList.add('dragging-out');
@@ -422,9 +490,7 @@ export class BubbleReceiverOverlay {
       pillStart = null;
       this.island.classList.remove('dragging-out');
       this.island.style.transform = '';
-      if (Math.hypot(dx, dy) > 85) {
-        handleSaveAction();
-      }
+      if (Math.hypot(dx, dy) > 85) handleOpenOrSave();
     };
     this.dragPillBtn.addEventListener('pointerup', endPillDrag);
     this.dragPillBtn.addEventListener('pointercancel', () => {
@@ -433,7 +499,7 @@ export class BubbleReceiverOverlay {
       this.island.style.transform = '';
     });
 
-    // Click-through coordination for transparent Electron/Tauri desktop overlay windows
+    // Click-through coordination for transparent Tauri/Electron overlay windows
     const syncInteractive = (active) => {
       if (this.onInteractiveChange) this.onInteractiveChange(Boolean(active));
     };
@@ -473,36 +539,77 @@ export class BubbleReceiverOverlay {
   }
 
   showDragHover(detail = {}) {
-    this.state = 'hover';
+    const thumb = detail.previewDataUrl || detail.tinyPreviewBase64 || '';
+    this.activeFileName = detail.fileName || 'Shared File';
+    this.machine.transition(BUBBLE_STATES.EDGE_HOVER, {
+      transferId: detail.transferId || detail.batchId || null,
+      armWatchdog: true
+    });
+
     this.previewMedia.replaceChildren();
-    if (isSafeThumbnail(detail.tinyPreviewBase64)) {
+    if (isSafeThumbnail(thumb)) {
       const img = document.createElement('img');
-      img.src = detail.tinyPreviewBase64;
-      img.alt = detail.fileName || 'Incoming preview';
+      img.src = thumb;
+      img.alt = this.activeFileName;
       this.previewMedia.appendChild(img);
     } else {
       this.previewMedia.appendChild(createMediaSvg(detail.fileType || ''));
     }
 
-    const extra = detail.itemCount > 1 ? ` (+${detail.itemCount - 1} more)` : '';
-    this.previewKicker.textContent = detail.itemCount > 1 ? `Bubble • ${detail.itemCount} items` : 'Incoming Bubble';
-    this.previewName.textContent = `${detail.fileName || 'Shared File'}${extra}`;
-    this.previewMeta.textContent = formatBytesCompact(detail.totalSize || detail.fileSize || 0);
+    const extra = detail.itemCount > 1 ? ` (+${detail.itemCount - 1})` : '';
+    this.centerDot.className = 'bs-status-dot pulsing';
+    this.centerModeText.textContent = 'Preview';
+    this.centerFileText.textContent = `${this.activeFileName}${extra}`;
+    this.centerMetaText.textContent = formatBytesCompact(detail.totalSize || detail.fileSize || 0);
+    this.centerPillFill.style.width = '0%';
+    this.centerPill.classList.remove('receiving');
 
-    this.previewCard.classList.remove('edge-left', 'edge-right');
-    this.previewCard.classList.add(detail.edge === 'left' ? 'edge-left' : 'edge-right', 'visible');
+    this.tint.classList.add('visible');
+    this.centerStage.classList.remove('exiting', 'hidden-stage');
+    this.centerStage.classList.add('visible', detail.edge === 'left' ? 'edge-left' : 'edge-right');
+    this._startBubbles();
+  }
+
+  kickHoverWatchdog(transferId = null) {
+    this.machine.kickWatchdog(transferId);
   }
 
   hideDragHover() {
-    this.previewCard.classList.remove('visible', 'edge-left', 'edge-right');
-    if (this.state === 'hover') this.state = 'idle';
+    if (this.machine.state === BUBBLE_STATES.EDGE_HOVER) {
+      this.machine.transition(BUBBLE_STATES.CANCELLED, { reason: 'sender-cancel' });
+    }
+    this._fadeOutScene(250);
+  }
+
+  _fadeOutScene(durationMs = 250) {
+    this.root.style.setProperty('--bs-fade-ms', `${durationMs}ms`);
+    this.centerStage.classList.remove('visible', 'edge-left', 'edge-right');
+    this.centerStage.classList.add('exiting');
+    this.tint.classList.remove('visible');
+    this._stopBubbles();
   }
 
   startTransfer(detail = {}) {
-    this.hideDragHover();
-    this.state = 'transferring';
+    this.machine.transition(BUBBLE_STATES.TRANSFERRING, {
+      transferId: detail.transferId || detail.batchId || null
+    });
     this._releasePreviewUrl();
     this.completedItem = null;
+
+    this.activeFileName = detail.itemCount > 1
+      ? `${detail.fileName || 'Files'} (+${detail.itemCount - 1})`
+      : (detail.fileName || this.activeFileName || 'Receiving file...');
+
+    // Keep tint + bubbles + center card visible while updating pill to Receiving
+    this.tint.classList.add('visible');
+    this.centerStage.classList.remove('exiting');
+    this.centerStage.classList.add('visible');
+    this.centerDot.className = 'bs-status-dot receiving';
+    this.centerModeText.textContent = 'Receiving';
+    this.centerFileText.textContent = this.activeFileName;
+    this.centerMetaText.textContent = '0%';
+    this.centerPill.classList.add('receiving');
+    this._startBubbles();
 
     this.island.classList.remove('completed');
     this.ringWrap.classList.remove('hidden');
@@ -510,42 +617,39 @@ export class BubbleReceiverOverlay {
     this.barWrap.classList.remove('hidden');
     this.actionsRow.classList.add('hidden');
 
-    const label = detail.itemCount > 1
-      ? `${detail.fileName || 'Files'} (+${detail.itemCount - 1})`
-      : (detail.fileName || 'Receiving file...');
-    this.islandTitle.textContent = label;
+    this.islandTitle.textContent = this.activeFileName;
     this.islandSubLeft.textContent = formatBytesCompact(detail.totalSize || detail.fileSize || 0);
     this.islandSubRight.textContent = 'Starting...';
     this.updateProgress({ bytes: 0, total: detail.totalSize || detail.fileSize || 1, speedBps: 0 });
     this.island.classList.add('visible');
-
-    this._bubbleRunning = true;
-    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (this.performanceMode || reduced) {
-      this.perfAmbient.classList.add('active');
-    } else {
-      this.perfAmbient.classList.remove('active');
-      this._startBubbleCanvas();
-    }
   }
 
   updateProgress({ fileName, bytes = 0, total = 0, speedBps = 0 } = {}) {
-    if (this.state !== 'transferring') return;
-    if (fileName) this.islandTitle.textContent = fileName;
+    if (this.machine.state !== BUBBLE_STATES.TRANSFERRING) return;
+    if (fileName) {
+      this.activeFileName = fileName;
+      this.islandTitle.textContent = fileName;
+      this.centerFileText.textContent = fileName;
+    }
     const pct = total > 0 ? Math.min(100, Math.round((bytes / total) * 100)) : 0;
-    const offset = RING_CIRC * (1 - pct / 100);
-    this.ringFill.setAttribute('stroke-dashoffset', String(offset));
+    const speedLabel = speedBps > 0 ? `${(speedBps / (1024 * 1024)).toFixed(1)} MB/s` : 'Connecting...';
+    this.ringFill.setAttribute('stroke-dashoffset', String(RING_CIRC * (1 - pct / 100)));
     this.ringPct.textContent = `${pct}%`;
     this.barFill.style.width = `${pct}%`;
     this.islandSubLeft.textContent = `${formatBytesCompact(bytes)} / ${formatBytesCompact(total)}`;
-    this.islandSubRight.textContent = speedBps > 0 ? `${(speedBps / (1024 * 1024)).toFixed(1)} MB/s` : 'Connecting...';
+    this.islandSubRight.textContent = speedLabel;
+    this.centerPillFill.style.width = `${pct}%`;
+    this.centerMetaText.textContent = `${pct}% • ${speedLabel}`;
   }
 
   showCompleted(item = {}) {
-    this.hideDragHover();
-    this._stopBubbles();
-    this.state = 'completed';
+    this.machine.transition(BUBBLE_STATES.COMPLETED, {
+      transferId: item.transferId || item.fileId || null
+    });
     this.completedItem = item;
+
+    // Fade out center preview card, blue tint, and bubbles in 350ms leaving ONLY the Top-Center pill
+    this._fadeOutScene(350);
 
     this.ringWrap.classList.add('hidden');
     this.barWrap.classList.add('hidden');
@@ -553,20 +657,36 @@ export class BubbleReceiverOverlay {
     this.actionsRow.classList.remove('hidden');
     this.island.classList.add('visible', 'completed');
 
-    this.islandTitle.textContent = item.name || 'Received File';
-    this.islandSubLeft.textContent = 'Received • Just now';
+    this.islandTitle.textContent = item.name || this.activeFileName || 'Received File';
+    const verifiedSuffix = item.sha256Verified === true ? ' • SHA-256 OK' : '';
+    this.islandSubLeft.textContent = `Received • Just now${verifiedSuffix}`;
     this.islandSubRight.textContent = formatBytesCompact(item.size || 0);
 
     const canPreview = Boolean(item.file || item.objectUrl || item.previewSupported);
     this.previewBtn.disabled = !canPreview;
     this.previewBtn.style.opacity = canPreview ? '1' : '0.45';
-    this.saveBtnLabel.textContent = (this.desktopMode || item.autoSaved) ? 'Open Folder' : 'Save';
+    this.openFolderLabel.textContent = (this.desktopMode || item.filePath || item.autoSaved) ? 'Open folder' : 'Save';
+  }
+
+  showError(reason = 'Transfer error') {
+    this.machine.transition(BUBBLE_STATES.ERROR, { reason });
+    this._fadeOutScene(250);
+    this.island.classList.remove('completed');
+    this.islandTitle.textContent = reason;
+    this.islandSubLeft.textContent = 'Bubble Share';
+    this.islandSubRight.textContent = '';
+    this.island.classList.add('visible');
+    setTimeout(() => {
+      if (this.machine.state === BUBBLE_STATES.IDLE) {
+        this.island.classList.remove('visible');
+      }
+    }, 2200);
   }
 
   _ensurePreviewUrl(item) {
     if (item.objectUrl) return item.objectUrl;
     if (this.previewUrl) return this.previewUrl;
-    if (item.file instanceof Blob) {
+    if (typeof Blob !== 'undefined' && item.file instanceof Blob) {
       this.previewUrl = URL.createObjectURL(item.file);
       return this.previewUrl;
     }
@@ -589,10 +709,10 @@ export class BubbleReceiverOverlay {
     const lowerName = String(item.name || '').toLowerCase();
     const url = this._ensurePreviewUrl(item);
 
-    if (!url && !(item.file instanceof Blob)) {
+    if (!url && !(typeof Blob !== 'undefined' && item.file instanceof Blob)) {
       const p = document.createElement('p');
       p.className = 'bs-lightbox-text';
-      p.textContent = 'File saved directly to disk — click Save / Open Folder to view it.';
+      p.textContent = 'Saved directly to disk — click Open folder to reveal it in Explorer.';
       this.lbBody.appendChild(p);
     } else if (mime.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(lowerName)) {
       const img = document.createElement('img');
@@ -611,18 +731,18 @@ export class BubbleReceiverOverlay {
       frame.title = item.name || 'PDF preview';
       this.lbBody.appendChild(frame);
     } else if (
+      typeof Blob !== 'undefined' &&
       item.file instanceof Blob &&
       (mime.startsWith('text/') || mime === 'application/json' || /\.(txt|md|json|csv|log|js|ts|kt|swift|xml|html|css)$/i.test(lowerName))
     ) {
       const pre = document.createElement('pre');
       pre.className = 'bs-lightbox-text';
-      const slice = item.file.slice(0, 512 * 1024);
-      pre.textContent = await slice.text();
+      pre.textContent = await item.file.slice(0, 512 * 1024).text();
       this.lbBody.appendChild(pre);
     } else {
       const p = document.createElement('p');
       p.className = 'bs-lightbox-text';
-      p.textContent = `${item.name || 'File'} (${formatBytesCompact(item.size || 0)})\nPreview is available for images, videos, PDFs, and text files.`;
+      p.textContent = `${item.name || 'File'} (${formatBytesCompact(item.size || 0)})\nPreview supports images, videos, PDFs, and text files.`;
       this.lbBody.appendChild(p);
     }
 
@@ -640,13 +760,24 @@ export class BubbleReceiverOverlay {
 
   dismiss() {
     this.closePreviewLightbox();
-    this.hideDragHover();
-    this._stopBubbles();
+    this._fadeOutScene(250);
     this.island.classList.remove('visible', 'completed');
-    this.state = 'idle';
+    this.machine.reset();
     this.completedItem = null;
     this._releasePreviewUrl();
     if (this.onInteractiveChange) this.onInteractiveChange(false);
+  }
+
+  _startBubbles() {
+    if (this._bubbleRunning) return;
+    this._bubbleRunning = true;
+    const reduced = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (this.performanceMode || reduced) {
+      this.perfAmbient.classList.add('active');
+    } else {
+      this.perfAmbient.classList.remove('active');
+      this._startBubbleCanvas();
+    }
   }
 
   _resizeCanvas() {
@@ -664,16 +795,17 @@ export class BubbleReceiverOverlay {
   _seedBubbles() {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    const count = Math.min(28, Math.max(14, Math.round(w / 52)));
+    const count = Math.min(34, Math.max(18, Math.round(w / 42)));
     this._bubbles = Array.from({ length: count }, (_, idx) => ({
       x: Math.random() * w,
-      y: h + Math.random() * h * 0.65,
-      r: 12 + Math.random() * 34,
-      vy: 42 + Math.random() * 78,
-      driftAmp: 12 + Math.random() * 24,
-      driftFreq: 0.6 + Math.random() * 1.1,
-      phase: idx * 0.7 + Math.random() * Math.PI * 2,
-      alpha: 0.22 + Math.random() * 0.32
+      y: h * 0.15 + Math.random() * h * 1.1,
+      r: 14 + Math.random() * 42,
+      vy: 38 + Math.random() * 72,
+      driftAmp: 12 + Math.random() * 26,
+      driftFreq: 0.55 + Math.random() * 1.05,
+      phase: idx * 0.8 + Math.random() * Math.PI * 2,
+      alpha: 0.24 + Math.random() * 0.34,
+      hue: idx % 2 === 0 ? 'rgba(125, 211, 252,' : 'rgba(196, 181, 253,'
     }));
   }
 
@@ -703,30 +835,44 @@ export class BubbleReceiverOverlay {
       for (const b of this._bubbles) {
         b.y -= b.vy * dt;
         const cx = b.x + Math.sin(tSec * b.driftFreq + b.phase) * b.driftAmp;
-        if (b.y + b.r < -24) {
-          b.y = h + b.r + Math.random() * 80;
+        if (b.y + b.r < -30) {
+          b.y = h + b.r + Math.random() * 90;
           b.x = Math.random() * w;
         }
+        // 3D glossy translucent soap/glass bubble body
         const grad = ctx.createRadialGradient(
-          cx - b.r * 0.3, b.y - b.r * 0.32, b.r * 0.08,
+          cx - b.r * 0.34, b.y - b.r * 0.34, b.r * 0.06,
           cx, b.y, b.r
         );
         grad.addColorStop(0, `rgba(255, 255, 255, ${b.alpha * 1.45})`);
-        grad.addColorStop(0.55, `rgba(125, 211, 252, ${b.alpha * 0.42})`);
-        grad.addColorStop(1, `rgba(37, 99, 235, ${b.alpha * 0.14})`);
+        grad.addColorStop(0.38, `rgba(186, 230, 253, ${b.alpha * 0.25})`);
+        grad.addColorStop(0.82, `${b.hue} ${b.alpha * 0.34})`);
+        grad.addColorStop(1, `rgba(255, 255, 255, ${b.alpha * 0.85})`);
 
         ctx.beginPath();
         ctx.arc(cx, b.y, b.r, 0, Math.PI * 2);
         ctx.fillStyle = grad;
         ctx.fill();
-        ctx.lineWidth = 1.2;
-        ctx.strokeStyle = `rgba(255, 255, 255, ${b.alpha * 1.15})`;
+
+        // Cyan/violet iridescent rim reflection
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = `rgba(255, 255, 255, ${b.alpha * 1.25})`;
         ctx.stroke();
 
+        // Specular white crescent highlight (top-left)
         ctx.beginPath();
-        ctx.arc(cx - b.r * 0.32, b.y - b.r * 0.34, b.r * 0.2, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(255, 255, 255, ${b.alpha * 1.6})`;
-        ctx.fill();
+        ctx.arc(cx, b.y, b.r * 0.72, Math.PI * 1.08, Math.PI * 1.48);
+        ctx.lineWidth = Math.max(1.8, b.r * 0.11);
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = `rgba(255, 255, 255, ${b.alpha * 1.65})`;
+        ctx.stroke();
+
+        // Secondary rim bounce (bottom-right)
+        ctx.beginPath();
+        ctx.arc(cx, b.y, b.r * 0.76, Math.PI * 0.12, Math.PI * 0.42);
+        ctx.lineWidth = Math.max(1, b.r * 0.05);
+        ctx.strokeStyle = `${b.hue} ${b.alpha * 0.9})`;
+        ctx.stroke();
       }
     }
     this._rafId = requestAnimationFrame(this._tickBubbles);
@@ -749,6 +895,7 @@ export class BubbleReceiverOverlay {
   }
 
   destroy() {
+    this.machine.destroy();
     this.dismiss();
     window.removeEventListener('resize', this._handleResize);
     document.removeEventListener('visibilitychange', this._handleVis);
