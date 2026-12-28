@@ -2069,7 +2069,7 @@ class FileTransferViewModel(
     }
 
     companion object {
-        const val DEFAULT_REMOTE_SIGNALING_URL = "https://file-transfer-webrtc.devmurariparth410.workers.dev"
+        const val DEFAULT_REMOTE_SIGNALING_URL = BuildConfig.DEFAULT_SIGNALING_URL
         private const val PREFS_NAME = "file_transfer_prefs"
         private const val KEY_SERVER_URL = "server_url"
         private const val KEY_USER_CLEARED_SERVER = "user_cleared_server"

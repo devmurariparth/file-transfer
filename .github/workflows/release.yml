@@ -16,6 +16,7 @@ permissions:
 
 env:
   APP_NAME: FILE-TRANSFER
+  DEFAULT_SIGNALING_URL: 'https://file-transfer-webrtc.devmurariparth410.workers.dev'
 
 jobs:
   build-android:
@@ -23,9 +24,19 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GRADLE_OPTS: '-Xmx3g -Dorg.gradle.daemon=false'
+      SIGNALING_URL: ${{ secrets.SIGNALING_URL || vars.SIGNALING_URL || 'https://file-transfer-webrtc.devmurariparth410.workers.dev' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Validate non-local signaling server URL
+        shell: bash
+        run: |
+          if [ -z "$SIGNALING_URL" ] || echo "$SIGNALING_URL" | grep -qiE 'localhost|127\.0\.0\.1'; then
+            echo "::error::SIGNALING_URL must be a live public HTTPS/WSS URL (not empty or localhost)."
+            exit 1
+          fi
+          echo "Using signaling server URL: $SIGNALING_URL"
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -36,7 +47,7 @@ jobs:
       - name: Install web dependencies & build static bundle
         run: |
           npm ci
-          GITHUB_REPO="${{ github.repository }}" npm run build
+          GITHUB_REPO="${{ github.repository }}" SIGNALING_URL="$SIGNALING_URL" npm run build
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -104,9 +115,19 @@ jobs:
   build-windows:
     name: Build Windows Installer (.exe)
     runs-on: windows-latest
+    env:
+      SIGNALING_URL: ${{ secrets.SIGNALING_URL || vars.SIGNALING_URL || 'https://file-transfer-webrtc.devmurariparth410.workers.dev' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Validate non-local signaling server URL
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:SIGNALING_URL) -or $env:SIGNALING_URL -match 'localhost|127\.0\.0\.1') {
+            throw "SIGNALING_URL must be a live public HTTPS/WSS URL (not empty or localhost)."
+          }
+          Write-Host "Using signaling server URL: $env:SIGNALING_URL"
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -118,6 +139,7 @@ jobs:
         shell: pwsh
         env:
           GITHUB_REPO: ${{ github.repository }}
+          SIGNALING_URL: ${{ secrets.SIGNALING_URL || vars.SIGNALING_URL || 'https://file-transfer-webrtc.devmurariparth410.workers.dev' }}
         run: |
           npm ci
           npm run build
@@ -134,6 +156,7 @@ jobs:
         shell: pwsh
         env:
           GITHUB_REPO: ${{ github.repository }}
+          SIGNALING_URL: ${{ secrets.SIGNALING_URL || vars.SIGNALING_URL || 'https://file-transfer-webrtc.devmurariparth410.workers.dev' }}
         run: |
           npx --yes @tauri-apps/cli@2 build --bundles nsis
           $nsisDir = "src-tauri\target\release\bundle\nsis"

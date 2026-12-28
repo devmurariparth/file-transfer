@@ -20,8 +20,20 @@ android {
         applicationId = "com.filetransfer.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.1.0"
+        versionCode = 12
+        versionName = "1.1.1"
+
+        val envSignalingUrl = (System.getenv("SIGNALING_URL") ?: "").trim().trimEnd('/')
+        val resolvedSignalingUrl = if (
+            envSignalingUrl.isNotEmpty() &&
+            !envSignalingUrl.contains("localhost", ignoreCase = true) &&
+            !envSignalingUrl.contains("127.0.0.1")
+        ) {
+            envSignalingUrl
+        } else {
+            "https://file-transfer-webrtc.devmurariparth410.workers.dev"
+        }
+        buildConfigField("String", "DEFAULT_SIGNALING_URL", "\"$resolvedSignalingUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

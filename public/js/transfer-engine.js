@@ -95,23 +95,69 @@ export class TransferEngine extends EventTarget {
     this.dispatchEvent(new CustomEvent(type, { detail }));
   }
 
+  _resolveSignalingBase() {
+    const configured = String(
+      (typeof window !== 'undefined' && window.__FT_CONFIG__ && window.__FT_CONFIG__.signalingUrl) || ''
+    ).trim().replace(/\/+$/, '');
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    const proto = typeof window !== 'undefined' ? window.location.protocol : '';
+    const isTauri = Boolean(typeof window !== 'undefined' && window.desktopApi?.runtime === 'tauri')
+      || host === 'tauri.localhost'
+      || proto === 'tauri:';
+    const isStaticCloud = host.endsWith('.pages.dev') || proto === 'file:';
+    if (configured && (isTauri || isStaticCloud)) {
+      return configured;
+    }
+    return '';
+  }
+
   async connectSignaling() {
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       return;
     }
 
+    let remoteBase = this._resolveSignalingBase();
+    const configured = String(
+      (typeof window !== 'undefined' && window.__FT_CONFIG__ && window.__FT_CONFIG__.signalingUrl) || ''
+    ).trim().replace(/\/+$/, '');
+
+    let iceFetched = false;
     try {
-      const resp = await fetch('/api/ice-config', { cache: 'no-store' });
+      const resp = await fetch(`${remoteBase}/api/ice-config`, { cache: 'no-store' });
       if (resp.ok) {
         const cfg = await resp.json();
         this.iceServers = cfg.iceServers || [];
+        iceFetched = true;
       }
     } catch {
+      // ignore and fall back below
+    }
+
+    // If same-origin /api/ice-config is unavailable on a non-local static host, fall back to Cloudflare Worker
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    if (!iceFetched && !remoteBase && configured && host !== 'localhost' && host !== '127.0.0.1') {
+      remoteBase = configured;
+      try {
+        const resp = await fetch(`${remoteBase}/api/ice-config`, { cache: 'no-store' });
+        if (resp.ok) {
+          const cfg = await resp.json();
+          this.iceServers = cfg.iceServers || [];
+        }
+      } catch {
+        this.iceServers = [{ urls: 'stun:stun.l.google.com:19302' }];
+      }
+    }
+    if (!Array.isArray(this.iceServers) || this.iceServers.length === 0) {
       this.iceServers = [{ urls: 'stun:stun.l.google.com:19302' }];
     }
 
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${proto}//${window.location.host}`;
+    let wsUrl;
+    if (remoteBase) {
+      wsUrl = remoteBase.replace(/^https:\/\//i, 'wss://').replace(/^http:\/\//i, 'ws://');
+    } else {
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      wsUrl = `${proto}//${window.location.host}`;
+    }
 
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(wsUrl);

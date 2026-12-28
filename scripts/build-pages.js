@@ -45,6 +45,17 @@ function sanitizeRepo(raw) {
   return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(trimmed) ? trimmed : '';
 }
 
+function sanitizeSignalingUrl(raw) {
+  const fallback = 'https://file-transfer-webrtc.devmurariparth410.workers.dev';
+  const trimmed = String(raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return fallback;
+  if (/localhost|127\.0\.0\.1/i.test(trimmed)) return fallback;
+  if (!/^https?:\/\/[A-Za-z0-9.-]+(?::\d+)?(?:\/.*)?$/.test(trimmed) && !/^wss?:\/\/[A-Za-z0-9.-]+(?::\d+)?(?:\/.*)?$/.test(trimmed)) {
+    return fallback;
+  }
+  return trimmed.replace(/^wss:\/\//i, 'https://').replace(/^ws:\/\//i, 'http://');
+}
+
 function build() {
   const dotEnv = readDotEnv(path.join(ROOT_DIR, '.env'));
   const githubRepo = sanitizeRepo(
@@ -53,6 +64,13 @@ function build() {
     dotEnv.GITHUB_REPO ||
     dotEnv.VITE_GITHUB_REPO ||
     'devmurariparth/file-transfer'
+  );
+  const signalingUrl = sanitizeSignalingUrl(
+    process.env.SIGNALING_URL ||
+    process.env.VITE_SIGNALING_URL ||
+    dotEnv.SIGNALING_URL ||
+    dotEnv.VITE_SIGNALING_URL ||
+    ''
   );
 
   fs.rmSync(DIST_DIR, { recursive: true, force: true });
@@ -66,14 +84,13 @@ function build() {
 
   // Generate dist/js/config.js directly from public/js/config.js (single source of truth for Tauri bridge)
   const srcConfig = fs.readFileSync(path.join(PUBLIC_DIR, 'js', 'config.js'), 'utf8');
-  const configJs = srcConfig.replace(
-    /const defaultRepo = '[^']*';/,
-    `const defaultRepo = ${JSON.stringify(githubRepo)};`
-  );
+  const configJs = srcConfig
+    .replace(/const defaultRepo = '[^']*';/, `const defaultRepo = ${JSON.stringify(githubRepo)};`)
+    .replace(/const defaultSignalingUrl = '[^']*';/, `const defaultSignalingUrl = ${JSON.stringify(signalingUrl)};`);
   fs.mkdirSync(path.join(DIST_DIR, 'js'), { recursive: true });
   fs.writeFileSync(path.join(DIST_DIR, 'js', 'config.js'), configJs, 'utf8');
 
-  console.log(`Built dist/ cleanly (githubRepo=${githubRepo || '<unset>'})`);
+  console.log(`Built dist/ cleanly (githubRepo=${githubRepo || '<unset>'}, signalingUrl=${signalingUrl})`);
 }
 
 build();

@@ -4,8 +4,10 @@
 (function initFtConfig() {
   const existing = (typeof window !== 'undefined' && window.__FT_CONFIG__) || {};
   const defaultRepo = 'devmurariparth/file-transfer';
+  const defaultSignalingUrl = 'https://file-transfer-webrtc.devmurariparth410.workers.dev';
   const merged = {
     githubRepo: existing.githubRepo || defaultRepo,
+    signalingUrl: String(existing.signalingUrl || defaultSignalingUrl).trim().replace(/\/+$/, ''),
     appName: existing.appName || 'FILE TRANSFER',
     releasesUrl: ''
   };
