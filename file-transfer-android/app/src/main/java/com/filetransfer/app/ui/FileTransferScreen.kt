@@ -103,6 +103,7 @@ import com.filetransfer.app.ui.components.ConnectionCodeInput
 import com.filetransfer.app.ui.components.InAppFloatingBubble
 import com.filetransfer.app.ui.components.InstalledAppsDialog
 import com.filetransfer.app.ui.components.ManageStorageView
+import com.filetransfer.app.ui.components.OpaqueModalContainer
 import com.filetransfer.app.ui.components.QuickConnectDialog
 import com.filetransfer.app.ui.components.SecurityShieldDialog
 import com.filetransfer.app.ui.components.ServerlessP2pDialog
@@ -642,26 +643,22 @@ private fun MinimalTopHeader(
     onOpenAccountDialog: () -> Unit,
     onOpenBubbleShare: () -> Unit = {}
 ) {
-    val firstName = uiState.accountProfile?.displayName
-        ?.trim()
-        ?.substringBefore(' ')
-        ?.takeIf { it.isNotBlank() }
-
     Row(
         modifier = Modifier
             .widthIn(max = 560.dp)
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
+            modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = PrimaryBlue.copy(alpha = 0.12f),
+                color = PrimaryBlue.copy(alpha = 0.14f),
                 modifier = Modifier.size(38.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -673,13 +670,15 @@ private fun MinimalTopHeader(
                     )
                 }
             }
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "FILE TRANSFER",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
-                    letterSpacing = (-0.3).sp
+                    letterSpacing = (-0.2).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -690,15 +689,19 @@ private fun MinimalTopHeader(
                             .size(7.dp)
                             .clip(CircleShape)
                             .background(
-                                if (uiState.isPeerConnected || uiState.isE2eeActive) SuccessGreen
-                                else PrimaryBlue
+                                when {
+                                    uiState.isPeerConnected || uiState.isE2eeActive -> SuccessGreen
+                                    uiState.isDiscoveringLocal -> WarningAmber
+                                    else -> MaterialTheme.colorScheme.primary
+                                }
                             )
                     )
                     Text(
                         text = when {
                             uiState.connectedPeerName != null -> "Connected • ${uiState.connectedPeerName}"
-                            uiState.connectionPreference == ConnectionPreference.REMOTE_WEBRTC_P2P -> "500+ km Encrypted P2P"
-                            else -> "Nearby Wi-Fi + 500+ km Ready"
+                            uiState.isDiscoveringLocal -> "Connecting..."
+                            uiState.serverUrl.isNotBlank() && uiState.connectionPreference == ConnectionPreference.REMOTE_WEBRTC_P2P -> "Cloud P2P mode"
+                            else -> "Nearby Wi-Fi mode"
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -715,88 +718,44 @@ private fun MinimalTopHeader(
         ) {
             Surface(
                 onClick = onOpenBubbleShare,
-                shape = CircleShape,
-                color = PrimaryBlue.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.3f)),
-                modifier = Modifier.height(34.dp)
+                shape = RoundedCornerShape(10.dp),
+                color = PrimaryBlue.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.35f)),
+                modifier = Modifier.height(36.dp)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Icon(
-                        painter = painterResource(id = R.drawable.ic_swap_horiz),
+                        painter = painterResource(id = R.drawable.ic_bubble_drop),
                         contentDescription = "Open Bubble Share",
-                        tint = PrimaryBlue,
-                        modifier = Modifier.size(15.dp)
+                        tint = Color.Unspecified,
+                        modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = "Bubble",
-                        fontSize = 11.5.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = PrimaryBlue
-                    )
-                }
-            }
-
-            Surface(
-                onClick = onToggleTheme,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier.size(36.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        painter = painterResource(
-                            id = if (isDarkTheme) R.drawable.ic_light_mode else R.drawable.ic_dark_mode
-                        ),
-                        contentDescription = "Theme",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            Surface(
-                onClick = onOpenSecurityDialog,
-                shape = CircleShape,
-                color = if (uiState.isE2eeActive) SuccessGreen.copy(alpha = 0.14f)
-                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier.size(36.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_security),
-                        contentDescription = "Security Shield",
-                        tint = if (uiState.isE2eeActive) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1
                     )
                 }
             }
 
             Surface(
                 onClick = onOpenAccountDialog,
-                shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.size(36.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                Box(contentAlignment = Alignment.Center) {
                     AnimatedAvatarLogo(
                         avatar = uiState.selectedAvatar,
-                        size = 28.dp,
+                        size = 30.dp,
                         animateRing = uiState.accountProfile != null
-                    )
-                    Text(
-                        text = firstName ?: "Sign In",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1
                     )
                 }
             }
@@ -848,83 +807,57 @@ private fun TransferHomeTab(
 ) {
     val isRemoteSelected = uiState.connectionPreference == ConnectionPreference.REMOTE_WEBRTC_P2P
     val activePairCode = uiState.generatedCode ?: uiState.activeReceiveCode
+    var showAdvancedConnections by remember { mutableStateOf(false) }
+    val recentFormatter = remember { SimpleDateFormat("dd MMM • hh:mm a", Locale.getDefault()) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Calm 2-option Segmented Switch (Nearby Wi-Fi | 500+ km Cloud)
-        Column(
-            modifier = Modifier
-                .widthIn(max = 520.dp)
-                .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
+        // 1. Clean Connection Status & Verified Mode Toggle
+        if (!uiState.statusBannerMessage.isNullOrBlank() || uiState.isPeerConnected) {
             Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.fillMaxWidth()
+                shape = RoundedCornerShape(12.dp),
+                color = if (uiState.isPeerConnected) SuccessGreen.copy(alpha = 0.12f)
+                else MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(
+                    1.dp,
+                    if (uiState.isPeerConnected) SuccessGreen.copy(alpha = 0.4f)
+                    else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ModePillOption(
-                        label = "Nearby Wi-Fi",
-                        selected = !isRemoteSelected,
-                        onClick = { onSelectConnectionPreference(ConnectionPreference.AUTO_WIFI) },
-                        modifier = Modifier.weight(1f)
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (uiState.isPeerConnected) SuccessGreen else MaterialTheme.colorScheme.primary)
                     )
-                    ModePillOption(
-                        label = "500+ km Cloud P2P",
-                        selected = isRemoteSelected,
-                        onClick = { onSelectConnectionPreference(ConnectionPreference.REMOTE_WEBRTC_P2P) },
+                    Text(
+                        text = uiState.statusBannerMessage?.takeIf { it.isNotBlank() }
+                            ?: "Connected to ${uiState.connectedPeerName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = uiState.statusBannerMessage?.takeIf { it.isNotBlank() }
-                        ?: if (isRemoteSelected) {
-                            "Encrypted WebRTC + Cloudflare TURN ready"
-                        } else {
-                            "Zero-data offline Wi-Fi or instant fallback"
-                        },
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = "Server",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onOpenServerDialog() }
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                )
-            }
         }
 
-        // 2. Hero Action Duo: Send & Receive
+        // 2. Primary Send & Receive Actions
         Row(
             modifier = Modifier
                 .widthIn(max = 520.dp)
@@ -933,7 +866,7 @@ private fun TransferHomeTab(
         ) {
             HeroActionTile(
                 title = if (uiState.hasQueuedOutgoing) "Send (${uiState.transfers.size})" else "Send",
-                subtitle = if (uiState.isPeerConnected) "Pick files to send" else "Create code & send",
+                subtitle = if (uiState.isPeerConnected) "Pick files to send" else "Create pairing code",
                 iconRes = R.drawable.ic_send_plane,
                 accentColor = PrimaryBlue,
                 isPrimary = true,
@@ -948,7 +881,7 @@ private fun TransferHomeTab(
             )
             HeroActionTile(
                 title = "Receive",
-                subtitle = if (uiState.isCodeInputComplete) "Connect ${uiState.connectionCodeInput}" else "Join with PIN or QR",
+                subtitle = if (uiState.isCodeInputComplete) "Connect ${uiState.connectionCodeInput}" else "Enter code or QR",
                 iconRes = R.drawable.ic_download,
                 accentColor = SecondaryEmerald,
                 isPrimary = false,
@@ -965,7 +898,7 @@ private fun TransferHomeTab(
             )
         }
 
-        // 3. Active Session Card OR Clean Pair + Quick Pickers
+        // 3. Active Session Card (only shown when session or transfer exists)
         if (activePairCode != null || uiState.isPeerConnected || uiState.transfers.isNotEmpty()) {
             ActiveSessionCard(
                 uiState = uiState,
@@ -978,18 +911,18 @@ private fun TransferHomeTab(
             )
         }
 
+        // 4. 6-Digit Pairing Code + QR + Find Nearby + Quick Send Shortcuts
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shadowElevation = 2.dp,
             modifier = Modifier
                 .widthIn(max = 520.dp)
                 .fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 ConnectionCodeInput(
                     code = uiState.connectionCodeInput,
@@ -1004,7 +937,7 @@ private fun TransferHomeTab(
                 if (uiState.isCodeInputComplete) {
                     Button(
                         onClick = onReceiveClicked,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1018,14 +951,13 @@ private fun TransferHomeTab(
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = "Quick Send",
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 12.sp
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1034,31 +966,31 @@ private fun TransferHomeTab(
                         QuickCategoryIcon(
                             label = "Photos",
                             iconRes = R.drawable.ic_image,
-                            tint = Color(0xFF2563EB),
+                            tint = Color(0xFF3B82F6),
                             onClick = onPickPhotosToSend
                         )
                         QuickCategoryIcon(
                             label = "Videos",
                             iconRes = R.drawable.ic_videocam,
-                            tint = Color(0xFF7C3AED),
+                            tint = Color(0xFF8B5CF6),
                             onClick = onPickVideosToSend
                         )
                         QuickCategoryIcon(
                             label = "Audio",
                             iconRes = R.drawable.ic_music,
-                            tint = Color(0xFFDB2777),
+                            tint = Color(0xFFEC4899),
                             onClick = onPickAudioToSend
                         )
                         QuickCategoryIcon(
                             label = "Apps",
                             iconRes = R.drawable.ic_apps,
-                            tint = Color(0xFF059669),
+                            tint = Color(0xFF10B981),
                             onClick = onOpenAppsPicker
                         )
                         QuickCategoryIcon(
                             label = "Files",
                             iconRes = R.drawable.ic_attach_file,
-                            tint = Color(0xFFD97706),
+                            tint = Color(0xFFF59E0B),
                             onClick = onPickFilesToSend
                         )
                     }
@@ -1066,30 +998,181 @@ private fun TransferHomeTab(
             }
         }
 
-        // 4. Minimal Footer Tools Row (Zero-Server WhatsApp + Share to PC)
-        Row(
-            modifier = Modifier
-                .widthIn(max = 520.dp)
-                .fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            UtilityActionPill(
-                label = "WhatsApp Zero-Server",
-                iconRes = R.drawable.ic_bolt,
-                tint = VioletAccent,
-                onClick = onOpenServerlessDialog,
-                modifier = Modifier.weight(1f)
-            )
-            UtilityActionPill(
-                label = "Share to PC Browser",
-                iconRes = R.drawable.ic_laptop,
-                tint = PrimaryBlue,
-                onClick = onOpenShareToPcDialog,
-                modifier = Modifier.weight(1f)
-            )
+        // 5. Compact Recent Transfers Preview
+        if (uiState.recentActivities.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Recent Transfers",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        TextButton(
+                            onClick = { onSelectHomeTab(2) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text("View All", fontSize = 12.sp)
+                        }
+                    }
+                    uiState.recentActivities.take(3).forEach { act ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = if (act.direction == "send") "↑" else "↓",
+                                fontWeight = FontWeight.Bold,
+                                color = if (act.direction == "send") MaterialTheme.colorScheme.primary else SuccessGreen
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = act.fileName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${act.peerName} • ${recentFormatter.format(Date(act.timestampMs))}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = FileTransferViewModel.formatBytes(act.totalBytes),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        // 6. Collapsible Advanced Connection Options (keeps Home clean & clutter-free)
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showAdvancedConnections = !showAdvancedConnections }
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Advanced Connection Options",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Wi-Fi, Hotspot, Direct IP, Cloud P2P & Browser",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = if (showAdvancedConnections) "Hide" else "Show",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (showAdvancedConnections) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            ModePillOption(
+                                label = "Wi-Fi / Local",
+                                selected = !isRemoteSelected,
+                                onClick = { onSelectConnectionPreference(ConnectionPreference.AUTO_WIFI) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ModePillOption(
+                                label = "Cloud P2P",
+                                selected = isRemoteSelected,
+                                onClick = { onSelectConnectionPreference(ConnectionPreference.REMOTE_WEBRTC_P2P) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    RouteListRow(
+                        title = "Instant Offline Hotspot",
+                        subtitle = "Direct Wi-Fi link with no router needed",
+                        iconRes = R.drawable.ic_bolt,
+                        tint = PrimaryBlue,
+                        onClick = onToggleInstantHotspot
+                    )
+                    RouteListRow(
+                        title = "Direct IP & Port",
+                        subtitle = "Connect manually over same Wi-Fi",
+                        iconRes = R.drawable.ic_qr_scan,
+                        tint = MintTeal,
+                        onClick = { onOpenQuickConnect(0) }
+                    )
+                    RouteListRow(
+                        title = "Browser Sharing (Share to PC)",
+                        subtitle = "Open transfer session on any desktop browser",
+                        iconRes = R.drawable.ic_laptop,
+                        tint = PrimaryBlue,
+                        onClick = onOpenShareToPcDialog
+                    )
+                    RouteListRow(
+                        title = "WhatsApp Zero-Server Link",
+                        subtitle = "Exchange Offer/Answer without signaling server",
+                        iconRes = R.drawable.ic_bolt,
+                        tint = VioletAccent,
+                        onClick = onOpenServerlessDialog
+                    )
+                    RouteListRow(
+                        title = "Signaling Server Settings",
+                        subtitle = uiState.serverUrl.ifBlank { "Not configured (Offline Wi-Fi mode)" },
+                        iconRes = R.drawable.ic_settings,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        onClick = onOpenServerDialog
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
     }
 }
 
@@ -1506,26 +1589,34 @@ private fun NearbyRadarTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Nearby Radar",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = if (uiState.bleProximityActive) {
-                                "BLE Proximity + Wi-Fi + Bonjour active"
-                            } else {
-                                "Wi-Fi + Bonjour mDNS radar (tap Allow for BLE)"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Nearby Devices",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = when {
+                                    uiState.isPeerConnected -> "Connected • ${uiState.connectedPeerName ?: "Device"}"
+                                    !uiState.inputError.isNullOrBlank() -> "Connection failed"
+                                    uiState.isDiscoveringLocal -> "Connecting..."
+                                    uiState.nearbyPeers.isNotEmpty() -> "${uiState.nearbyPeers.size} device(s) found"
+                                    uiState.bleProximityActive -> "Searching (Wi-Fi + BLE)"
+                                    else -> "Searching (Wi-Fi / mDNS)"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontSize = 12.sp,
+                                color = when {
+                                    uiState.isPeerConnected -> SuccessGreen
+                                    !uiState.inputError.isNullOrBlank() -> WarmCoral
+                                    uiState.nearbyPeers.isNotEmpty() -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1692,10 +1783,15 @@ private fun NearbyRadarTab(
 
                 if (uiState.nearbyPeers.isEmpty()) {
                     Text(
-                        text = "Keep both devices open on Nearby or tap 'Send' on one device to appear here.",
+                        text = when {
+                            !uiState.inputError.isNullOrBlank() -> "Connection failed: ${uiState.inputError}"
+                            uiState.isPeerConnected -> "Connected to ${uiState.connectedPeerName ?: "device"}."
+                            uiState.isDiscoveringLocal -> "Connecting to device..."
+                            else -> "No devices found yet. Keep both devices open on Nearby or tap Send on one device."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (!uiState.inputError.isNullOrBlank()) WarmCoral else MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
                 } else {
@@ -1855,9 +1951,10 @@ private fun NearbyRadarTab(
             }
         }
 
-        // Direct Connection Options
+        // Direct Connection Options (collapsed by default to reduce clutter)
+        var showAdvancedRoutes by remember { mutableStateOf(false) }
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier
@@ -1865,46 +1962,66 @@ private fun NearbyRadarTab(
                 .fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "Other Connection Routes",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                RouteListRow(
-                    title = "WhatsApp 500+ km Direct Link",
-                    subtitle = "Pair with Offer/Answer link without any central server",
-                    iconRes = R.drawable.ic_bolt,
-                    tint = VioletAccent,
-                    onClick = onOpenServerlessDialog
-                )
-                RouteListRow(
-                    title = "Share to PC / Laptop Browser",
-                    subtitle = "Open local transfer address on desktop browser",
-                    iconRes = R.drawable.ic_laptop,
-                    tint = PrimaryBlue,
-                    onClick = onOpenShareToPcDialog
-                )
-                RouteListRow(
-                    title = "QR & Direct IP / Port",
-                    subtitle = "Show your QR code or enter peer IP manually",
-                    iconRes = R.drawable.ic_qr_scan,
-                    tint = MintTeal,
-                    onClick = { onOpenQuickConnect(0) }
-                )
-                RouteListRow(
-                    title = "Cloud Signaling Server URL",
-                    subtitle = uiState.serverUrl.ifBlank { "Offline Wi-Fi mode (click to configure Cloudflare URL)" },
-                    iconRes = R.drawable.ic_settings,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    onClick = onOpenServerDialog
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showAdvancedRoutes = !showAdvancedRoutes }
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Advanced Connection Options",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (showAdvancedRoutes) "Hide" else "Show",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (showAdvancedRoutes) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    RouteListRow(
+                        title = "WhatsApp Direct Link",
+                        subtitle = "Pair with Offer/Answer link without a central server",
+                        iconRes = R.drawable.ic_bolt,
+                        tint = VioletAccent,
+                        onClick = onOpenServerlessDialog
+                    )
+                    RouteListRow(
+                        title = "Share to PC / Laptop Browser",
+                        subtitle = "Open local transfer address on desktop browser",
+                        iconRes = R.drawable.ic_laptop,
+                        tint = PrimaryBlue,
+                        onClick = onOpenShareToPcDialog
+                    )
+                    RouteListRow(
+                        title = "QR & Direct IP / Port",
+                        subtitle = "Show your QR code or enter peer IP manually",
+                        iconRes = R.drawable.ic_qr_scan,
+                        tint = MintTeal,
+                        onClick = { onOpenQuickConnect(0) }
+                    )
+                    RouteListRow(
+                        title = "Cloud Signaling Server URL",
+                        subtitle = uiState.serverUrl.ifBlank { "Offline Wi-Fi mode (tap to configure)" },
+                        iconRes = R.drawable.ic_settings,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        onClick = onOpenServerDialog
+                    )
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(20.dp))
     }
 }
 
@@ -2278,7 +2395,7 @@ private fun MinimalCapsuleBottomBar(
                     modifier = Modifier.weight(1f)
                 )
                 BottomCapsuleTabItem(
-                    label = "Files",
+                    label = "Profile",
                     iconRes = R.drawable.ic_person_nav,
                     badgeCount = 0,
                     selected = selectedTab == 2,
@@ -2349,19 +2466,20 @@ private fun ServerConfigDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Surface(
-            shape = RoundedCornerShape(26.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shadowElevation = 14.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
+        OpaqueModalContainer(
+            shape = RoundedCornerShape(24.dp),
+            accentBorder = PrimaryBlue
         ) {
             Column(
-                modifier = Modifier.padding(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(

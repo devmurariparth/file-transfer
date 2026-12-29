@@ -19,16 +19,21 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -181,31 +186,31 @@ fun LiquidGlassSurface(
         label = "glassPressScale"
     )
 
-    val topFill = when {
-        accentTint != null && isDark -> accentTint.copy(alpha = 0.20f)
-        accentTint != null -> Color.White.copy(alpha = 0.90f)
-        isDark -> Color(0xFF122334).copy(alpha = 0.82f)
-        else -> Color.White.copy(alpha = 0.92f)
+    // Keep cards solid and readable so background elements never bleed through content
+    val baseFill = if (isDark) Color(0xFF121A2A) else Color(0xFFFFFFFF)
+    val topFill = if (accentTint != null) {
+        androidx.compose.ui.graphics.lerp(baseFill, accentTint, if (isDark) 0.14f else 0.08f)
+    } else {
+        baseFill
     }
-    val bottomFill = when {
-        accentTint != null && isDark -> Color(0xFF0A1724).copy(alpha = 0.86f)
-        accentTint != null -> accentTint.copy(alpha = 0.09f)
-        isDark -> Color(0xFF091521).copy(alpha = 0.76f)
-        else -> Color(0xFFF6FCFC).copy(alpha = 0.82f)
+    val bottomFill = if (accentTint != null) {
+        androidx.compose.ui.graphics.lerp(baseFill, accentTint, if (isDark) 0.04f else 0.03f)
+    } else {
+        if (isDark) Color(0xFF0E1523) else Color(0xFFF8FAFC)
     }
 
     val specularRim = Brush.verticalGradient(
         colors = if (isDark) {
             listOf(
-                Color.White.copy(alpha = 0.30f),
-                accentTint?.copy(alpha = 0.24f) ?: MintTeal.copy(alpha = 0.18f),
-                Color.White.copy(alpha = 0.06f)
+                Color.White.copy(alpha = 0.14f),
+                accentTint?.copy(alpha = 0.28f) ?: Color(0xFF283548),
+                Color.White.copy(alpha = 0.05f)
             )
         } else {
             listOf(
-                Color.White,
-                accentTint?.copy(alpha = 0.30f) ?: Color(0xFFCDE9ED),
-                Color.White.copy(alpha = 0.65f)
+                Color(0xFFE2E8F0),
+                accentTint?.copy(alpha = 0.26f) ?: Color(0xFFE2E8F0),
+                Color(0xFFCBD5E1)
             )
         }
     )
@@ -223,7 +228,7 @@ fun LiquidGlassSurface(
     Surface(
         shape = shape,
         shadowElevation = elevation,
-        color = Color.Transparent,
+        color = baseFill,
         contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = modifier.scale(pressScale)
     ) {
@@ -231,10 +236,51 @@ fun LiquidGlassSurface(
             modifier = Modifier
                 .clip(shape)
                 .background(Brush.verticalGradient(listOf(topFill, bottomFill)))
-                .border(BorderStroke(1.2.dp, specularRim), shape)
+                .border(BorderStroke(1.dp, specularRim), shape)
                 .then(clickMod),
             content = content
         )
+    }
+}
+
+/**
+ * 100% opaque, inset-safe modal container for dialogs (Sign In, Security, Pair, Apps).
+ * Guarantees zero background bleed-through, safe padding for cutouts/nav bars/IME,
+ * and consistent width in both portrait and landscape orientations.
+ */
+@Composable
+fun OpaqueModalContainer(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(24.dp),
+    accentBorder: Color? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val modalBg = if (isDark) Color(0xFF121A2A) else Color(0xFFFFFFFF)
+    val borderColor = accentBorder?.copy(alpha = if (isDark) 0.45f else 0.35f)
+        ?: MaterialTheme.colorScheme.outlineVariant
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0xA6030712))
+            .safeDrawingPadding()
+            .imePadding()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = shape,
+            color = modalBg,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(1.dp, borderColor),
+            shadowElevation = 24.dp,
+            modifier = Modifier
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+        ) {
+            Column(content = content)
+        }
     }
 }
 

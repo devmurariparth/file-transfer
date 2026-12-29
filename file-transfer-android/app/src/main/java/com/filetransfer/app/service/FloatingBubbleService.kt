@@ -155,6 +155,8 @@ class FloatingBubbleService : Service() {
         val settings = BubbleSettingsStore.load(this)
         val sizePx = dp(settings.bubbleSizeDp)
         bubbleView?.layoutParams = LinearLayout.LayoutParams(sizePx, sizePx)
+        val pad = (sizePx * 0.16f).toInt().coerceAtLeast(dp(8))
+        bubbleIcon?.setPadding(pad, pad, pad, pad)
         bubbleIcon?.layoutParams = FrameLayout.LayoutParams(sizePx, sizePx)
         rootContainer?.alpha = settings.bubbleOpacity.coerceIn(0.65f, 1.0f)
         bubbleView?.requestLayout()
@@ -224,21 +226,22 @@ class FloatingBubbleService : Service() {
             alpha = settings.bubbleOpacity.coerceIn(0.65f, 1.0f)
         }
 
-        // Premium glossy floating bubble orb
+        // High-contrast glossy floating bubble orb (crisp vector emblem, readable on light & dark wallpapers)
         val bubble = FrameLayout(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#F02563EB"), Color.parseColor("#F00EA5E9"))
+                intArrayOf(Color.parseColor("#FF2563EB"), Color.parseColor("#FF0284C7"))
             ).apply {
                 shape = GradientDrawable.OVAL
-                setStroke(dp(2), Color.parseColor("#E6FFFFFF"))
+                setStroke(dp(3), Color.parseColor("#FFFFFFFF"))
             }
-            elevation = dp(12).toFloat()
+            elevation = dp(14).toFloat()
         }
         val icon = ImageView(this).apply {
-            setImageResource(R.drawable.ic_swap_horiz)
-            setColorFilter(Color.WHITE)
-            setPadding(dp(14), dp(14), dp(14), dp(14))
+            setImageResource(R.drawable.ic_bubble_drop)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            val pad = (sizePx * 0.16f).toInt().coerceAtLeast(dp(8))
+            setPadding(pad, pad, pad, pad)
         }
         bubble.addView(icon, FrameLayout.LayoutParams(sizePx, sizePx))
         bubbleView = bubble

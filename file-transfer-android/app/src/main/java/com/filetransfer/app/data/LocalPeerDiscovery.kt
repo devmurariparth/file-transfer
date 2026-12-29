@@ -369,6 +369,10 @@ class LocalPeerDiscovery(private val context: Context) {
         fun ingest(packet: DatagramPacket) {
             val peer = parseBeacon(packet) ?: return
             if (peer.ip in selfIps) return
+            // Deduplicate stale codes from the same peer IP + name
+            peers.entries.removeIf { (_, existing) ->
+                existing.ip == peer.ip && existing.name == peer.name && existing.port != peer.port
+            }
             peers["${peer.ip}:${peer.port}"] = peer.copy(lastSeenMs = System.currentTimeMillis())
         }
 
@@ -497,7 +501,7 @@ class LocalPeerDiscovery(private val context: Context) {
                 val lp: LinkProperties? = cm.getLinkProperties(wifiNet)
                 lp?.linkAddresses?.forEach { la ->
                     val addr = la.address
-                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                    if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
                         addr.hostAddress?.let { preferred.add(it) }
                     }
                 }

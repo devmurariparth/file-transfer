@@ -72,15 +72,14 @@ fun InstalledAppsDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        LiquidGlassSurface(
-            shape = RoundedCornerShape(28.dp),
-            accentTint = PrimaryBlue,
-            elevation = 14.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 24.dp)
+        OpaqueModalContainer(
+            shape = RoundedCornerShape(24.dp),
+            accentBorder = PrimaryBlue
         ) {
             Column(
                 modifier = Modifier

@@ -307,9 +307,15 @@ object BubbleMediaRepository {
      */
     fun getOrBuildTinyPreviewDataUrl(context: Context, item: BubbleMediaItem): String {
         thumbDataUrlCache.get(item.id)?.let { return it }
-        val bmp = getOrLoadThumbnailBitmap(context, item, 180) ?: return ""
-        val qualities = intArrayOf(64, 52, 40, 30)
-        val widths = intArrayOf(160, 128, 96, 72)
+        val bmp = getOrLoadThumbnailBitmap(context, item, 220) ?: return ""
+        val qualities = intArrayOf(72, 60, 48, 36)
+        val widths = intArrayOf(200, 160, 128, 96)
+        val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            Bitmap.CompressFormat.JPEG
+        }
+        val mimeLabel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) "image/webp" else "image/jpeg"
 
         for (w in widths) {
             val scale = minOf(1f, w.toFloat() / maxOf(bmp.width, bmp.height).coerceAtLeast(1))
@@ -322,8 +328,8 @@ object BubbleMediaRepository {
             }
             for (q in qualities) {
                 val baos = ByteArrayOutputStream()
-                scaled.compress(Bitmap.CompressFormat.JPEG, q, baos)
-                val dataUrl = "data:image/jpeg;base64," + Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                scaled.compress(format, q, baos)
+                val dataUrl = "data:$mimeLabel;base64," + Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
                 if (dataUrl.length <= BubbleStateEngine.MAX_PREVIEW_CHARS) {
                     if (scaled !== bmp) scaled.recycle()
                     thumbDataUrlCache.put(item.id, dataUrl)

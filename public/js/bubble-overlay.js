@@ -47,10 +47,10 @@ export async function generateTinyThumbnail(file, maxBytes = MAX_PREVIEW_BYTES) 
   const encodeCanvas = async (source, srcW, srcH) => {
     if (!srcW || !srcH) return '';
     const attempts = [
-      { maxDim: 168, quality: 0.66 },
-      { maxDim: 132, quality: 0.56 },
-      { maxDim: 104, quality: 0.44 },
-      { maxDim: 80, quality: 0.34 }
+      { maxDim: 220, quality: 0.72 },
+      { maxDim: 176, quality: 0.64 },
+      { maxDim: 136, quality: 0.54 },
+      { maxDim: 104, quality: 0.42 }
     ];
 
     for (const { maxDim, quality } of attempts) {

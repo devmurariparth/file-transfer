@@ -167,15 +167,14 @@ fun QuickConnectDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        LiquidGlassSurface(
-            shape = RoundedCornerShape(28.dp),
-            accentTint = PrimaryBlue,
-            elevation = 16.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 14.dp)
+        OpaqueModalContainer(
+            shape = RoundedCornerShape(24.dp),
+            accentBorder = PrimaryBlue
         ) {
             Column(
                 modifier = Modifier

@@ -544,6 +544,12 @@ export class BubbleShareController {
   reset() {
     this._stopHeartbeat();
     this.machine.reset();
+    for (const item of this.items) {
+      if (item.localPreviewUrl) {
+        try { URL.revokeObjectURL(item.localPreviewUrl); } catch {}
+        item.localPreviewUrl = '';
+      }
+    }
     this.selectedIds.clear();
     this._syncSelectedBtn();
     this._clearDragUi();
@@ -574,6 +580,9 @@ export class BubbleShareController {
         categoryHint === 'folders' || file.webkitRelativePath
           ? 'folders'
           : (mime.startsWith('image/') || mime.startsWith('video/') ? 'photos' : 'files');
+      const localPreviewUrl = mime.startsWith('image/') && typeof URL !== 'undefined' && URL.createObjectURL
+        ? URL.createObjectURL(file)
+        : '';
       const item = {
         id: `bs_${this._nextItemId++}`,
         file,
@@ -581,6 +590,7 @@ export class BubbleShareController {
         name: file.webkitRelativePath || file.name,
         size: file.size || 0,
         type: mime || 'application/octet-stream',
+        localPreviewUrl,
         previewDataUrl: '',
         thumbPromise: null
       };
@@ -602,13 +612,16 @@ export class BubbleShareController {
     item.thumbPromise = generateTinyThumbnail(item.file, MAX_PREVIEW_BYTES)
       .then((url) => {
         item.previewDataUrl = url || '';
-        const thumbWrap = this.grid.querySelector(`[data-item-id="${item.id}"] .bs-item-thumb`);
-        if (thumbWrap && url) {
-          thumbWrap.replaceChildren();
-          const img = document.createElement('img');
-          img.src = url;
-          img.alt = item.name;
-          thumbWrap.appendChild(img);
+        // Only paint tiny signaling thumb on grid when no crisp full-res localPreviewUrl exists
+        if (!item.localPreviewUrl) {
+          const thumbWrap = this.grid.querySelector(`[data-item-id="${item.id}"] .bs-item-thumb`);
+          if (thumbWrap && url) {
+            thumbWrap.replaceChildren();
+            const img = document.createElement('img');
+            img.src = url;
+            img.alt = item.name;
+            thumbWrap.appendChild(img);
+          }
         }
         return item.previewDataUrl;
       })
@@ -674,10 +687,12 @@ export class BubbleShareController {
 
       const thumb = document.createElement('div');
       thumb.className = 'bs-item-thumb';
-      if (item.previewDataUrl) {
+      const crispSrc = item.localPreviewUrl || item.previewDataUrl;
+      if (crispSrc) {
         const img = document.createElement('img');
-        img.src = item.previewDataUrl;
+        img.src = crispSrc;
         img.alt = item.name;
+        img.decoding = 'async';
         thumb.appendChild(img);
       } else {
         thumb.appendChild(createGlyphSvg(item.type.startsWith('video/') ? 'video' : (item.category === 'folders' ? 'folder' : 'file')));
@@ -887,10 +902,12 @@ export class BubbleShareController {
 
   _showGhost(item, count, cx, cy, armed) {
     this.ghostThumb.replaceChildren();
-    if (item.previewDataUrl) {
+    const ghostSrc = item.localPreviewUrl || item.previewDataUrl;
+    if (ghostSrc) {
       const img = document.createElement('img');
-      img.src = item.previewDataUrl;
+      img.src = ghostSrc;
       img.alt = '';
+      img.decoding = 'async';
       this.ghostThumb.appendChild(img);
     } else {
       this.ghostThumb.appendChild(createGlyphSvg(item.type.startsWith('video/') ? 'video' : 'file'));

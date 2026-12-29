@@ -1,0 +1,16 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <!-- Crisp layered vector emblem for Bubble Share Floating Orb -->
+    <path
+        android:fillColor="#26FFFFFF"
+        android:pathData="M16,2 A14,14 0 1,1 15.99,2 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M11.2,11.6 L20.1,11.6 L17.6,9.1 C17.1,8.6 17.1,7.8 17.6,7.3 C18.1,6.8 18.9,6.8 19.4,7.3 L24.1,12 C24.6,12.5 24.6,13.3 24.1,13.8 L19.4,18.5 C18.9,19 18.1,19 17.6,18.5 C17.1,18 17.1,17.2 17.6,16.7 L20.1,14.2 L11.2,14.2 C10.5,14.2 9.9,13.6 9.9,12.9 C9.9,12.2 10.5,11.6 11.2,11.6 Z" />
+    <path
+        android:fillColor="#FFBAE6FD"
+        android:pathData="M20.8,20.4 L11.9,20.4 L14.4,22.9 C14.9,23.4 14.9,24.2 14.4,24.7 C13.9,25.2 13.1,25.2 12.6,24.7 L7.9,20 C7.4,19.5 7.4,18.7 7.9,18.2 L12.6,13.5 C13.1,13 13.9,13 14.4,13.5 C14.9,14 14.9,14.8 14.4,15.3 L11.9,17.8 L20.8,17.8 C21.5,17.8 22.1,18.4 22.1,19.1 C22.1,19.8 21.5,20.4 20.8,20.4 Z" />
+</vector>

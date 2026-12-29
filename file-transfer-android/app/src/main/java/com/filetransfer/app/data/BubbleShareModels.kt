@@ -49,7 +49,7 @@ data class BubbleSettings(
     val showInAppBubble: Boolean = true,
     val systemOverlayEnabled: Boolean = false,
     val snapSide: String = "right",      // "left" | "right"
-    val bubbleSizeDp: Int = 58,          // 48 | 58 | 68
+    val bubbleSizeDp: Int = 64,          // 56 | 64 | 74
     val bubbleOpacity: Float = 0.96f,    // 0.65f..1.0f
     val bubblePosYFraction: Float = 0.42f, // 0.08f..0.84f
     val animationsEnabled: Boolean = true,
@@ -180,7 +180,7 @@ object BubbleSettingsStore {
             showInAppBubble = prefs.getBoolean(KEY_SHOW_IN_APP, true),
             systemOverlayEnabled = prefs.getBoolean(KEY_SYS_OVERLAY, false),
             snapSide = prefs.getString(KEY_SNAP_SIDE, "right")?.takeIf { it == "left" || it == "right" } ?: "right",
-            bubbleSizeDp = prefs.getInt(KEY_SIZE, 58).coerceIn(48, 68),
+            bubbleSizeDp = prefs.getInt(KEY_SIZE, 64).coerceIn(56, 74),
             bubbleOpacity = prefs.getFloat(KEY_OPACITY, 0.96f).coerceIn(0.65f, 1.0f),
             bubblePosYFraction = prefs.getFloat(KEY_POS_Y, 0.42f).coerceIn(0.08f, 0.84f),
             animationsEnabled = prefs.getBoolean(KEY_ANIM, true),
@@ -196,7 +196,7 @@ object BubbleSettingsStore {
                 .putBoolean(KEY_SHOW_IN_APP, settings.showInAppBubble)
                 .putBoolean(KEY_SYS_OVERLAY, settings.systemOverlayEnabled)
                 .putString(KEY_SNAP_SIDE, settings.snapSide)
-                .putInt(KEY_SIZE, settings.bubbleSizeDp.coerceIn(48, 68))
+                .putInt(KEY_SIZE, settings.bubbleSizeDp.coerceIn(56, 74))
                 .putFloat(KEY_OPACITY, settings.bubbleOpacity.coerceIn(0.65f, 1.0f))
                 .putFloat(KEY_POS_Y, settings.bubblePosYFraction.coerceIn(0.08f, 0.84f))
                 .putBoolean(KEY_ANIM, settings.animationsEnabled)

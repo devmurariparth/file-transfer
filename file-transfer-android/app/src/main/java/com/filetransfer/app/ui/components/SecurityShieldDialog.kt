@@ -2,7 +2,6 @@ package com.filetransfer.app.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,9 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -39,7 +36,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -71,9 +67,10 @@ fun SecurityShieldDialog(
     if (confirmWipe) {
         AlertDialog(
             onDismissRequest = { confirmWipe = false },
-            title = { Text("Erase Local Vault & Logs?") },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Erase Local Data?", fontWeight = FontWeight.Bold) },
             text = {
-                Text("This permanently deletes your saved profile, friends list, and transfer history from this phone. Files already saved in Downloads stay untouched.")
+                Text("This permanently deletes your saved profile, paired friends list, and transfer history from this device. Downloaded files in Downloads are not removed.")
             },
             confirmButton = {
                 Button(
@@ -83,7 +80,7 @@ fun SecurityShieldDialog(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = WarmCoral)
                 ) {
-                    Text("Erase All", color = Color.White)
+                    Text("Erase Data", color = Color.White)
                 }
             },
             dismissButton = {
@@ -96,112 +93,123 @@ fun SecurityShieldDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        LiquidGlassSurface(
-            shape = RoundedCornerShape(28.dp),
-            accentTint = SuccessGreen,
-            elevation = 14.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 20.dp)
-        ) {
-            Column(
+        OpaqueModalContainer {
+            // Fixed Header
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(start = 20.dp, end = 8.dp, top = 16.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        androidx.compose.foundation.Image(
-                            painter = painterResource(R.drawable.ic_app_logo),
-                            contentDescription = "FILE TRANSFER Logo",
-                            modifier = Modifier.size(42.dp)
-                        )
-                        Column {
-                            Text(
-                                text = "Security & Privacy Shield",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Zero Ads • Zero Cloud Tracking • End-to-End Encrypted",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontSize = 11.sp,
-                                color = SuccessGreen
-                            )
-                        }
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(painter = painterResource(R.drawable.ic_close), contentDescription = "Close")
-                    }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Security & Privacy",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Verified status & privacy controls",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_close),
+                        contentDescription = "Close",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
 
-                // Live Cryptographic Protections Checklist
-                SecurityCheckRow(
-                    title = "Transfer Encryption (E2EE)",
-                    detail = if (isE2eeActive && !e2eeSafetyCode.isNullOrBlank()) {
-                        "Active now: ECDH P-256 + AES-256-GCM • Key $e2eeSafetyCode"
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Scrollable Content
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Section 1: Verified Status Cards
+                Text(
+                    text = "Security Status",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                SecurityStatusCard(
+                    title = "Transfer Encryption",
+                    explanation = if (isE2eeActive && !e2eeSafetyCode.isNullOrBlank()) {
+                        "Active peer session uses ECDH P-256 + AES-256-GCM with safety key $e2eeSafetyCode."
                     } else {
-                        "Mandatory ECDH P-256 + HKDF-SHA256 + AES-256-GCM on every transfer + SHA-256 file check"
+                        "No peer connected right now. File transfers use ECDH P-256 + AES-256-GCM with SHA-256 integrity checks once paired."
                     },
-                    verified = true
+                    statusLabel = if (isE2eeActive) "Active" else "Standby",
+                    statusColor = if (isE2eeActive) SuccessGreen else PrimaryBlue
                 )
-                SecurityCheckRow(
-                    title = "Hardware Profile Vault",
-                    detail = if (isHardwareVaultEncrypted) {
-                        "Protected by phone's AndroidKeyStore AES-256-GCM chip"
+
+                SecurityStatusCard(
+                    title = "Local Vault Storage",
+                    explanation = if (isHardwareVaultEncrypted) {
+                        "AndroidKeyStore AES-256-GCM encryption is active for your saved profile and history."
                     } else {
-                        "Local private storage (allowBackup=false disabled)"
+                        "Hardware-backed Keystore was unavailable on this device; data is stored in private app storage."
                     },
-                    verified = isHardwareVaultEncrypted
-                )
-                SecurityCheckRow(
-                    title = "Network & Firewall Hygiene",
-                    detail = "No unencrypted public internet traffic (usesCleartextTraffic=false). Direct LAN sockets stay local on your Wi-Fi/Hotspot.",
-                    verified = true
+                    statusLabel = if (isHardwareVaultEncrypted) "Encrypted" else "Private Storage",
+                    statusColor = if (isHardwareVaultEncrypted) SuccessGreen else WarningAmber
                 )
 
-                HorizontalDivider()
+                SecurityStatusCard(
+                    title = "Network Privacy",
+                    explanation = "AndroidManifest blocks plaintext HTTP traffic (usesCleartextTraffic=false). Same-network transfers use local Wi-Fi sockets directly.",
+                    statusLabel = "Local-First",
+                    statusColor = SuccessGreen
+                )
 
-                // App Launch Lock Toggle
-                LiquidGlassSurface(
-                    shape = RoundedCornerShape(18.dp),
-                    accentTint = PrimaryBlue,
-                    elevation = 2.dp,
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // Section 2: Interactive Settings
+                Text(
+                    text = "Settings",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "App Launch Privacy Lock",
-                                style = MaterialTheme.typography.labelLarge
+                                text = "App Launch Lock",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
                             )
                             Text(
                                 text = when {
-                                    hasPinSet -> "Require your Vault PIN on app launch"
-                                    isDeviceSecureLockAvailable -> "Require Fingerprint / Screen Lock on app launch"
-                                    else -> "Set a Phone Lock or Vault PIN in Account to enable"
+                                    hasPinSet -> "Require your saved PIN when opening the app."
+                                    isDeviceSecureLockAvailable -> "Require device screen lock or fingerprint."
+                                    else -> "Set a screen lock or app PIN in Profile first."
                                 },
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontSize = 12.sp,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -213,9 +221,17 @@ fun SecurityShieldDialog(
                     }
                 }
 
-                // Transparent note about Android Play Protect sideload warnings
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // Section 3: Informational Notices
+                Text(
+                    text = "Information",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = WarningAmber.copy(alpha = 0.10f),
                     border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
@@ -225,39 +241,44 @@ fun SecurityShieldDialog(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "About APK Download & Play Protect Notices",
-                            style = MaterialTheme.typography.labelLarge,
+                            text = "Sideloaded APK Notices",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = WarningAmber
                         )
                         Text(
-                            text = "This app is Release-signed with AndroidKeyStore Hardware Encryption + E2EE AES-256-GCM. Note: Android shows 'Unverified app' for ANY APK installed directly outside Google Play Store.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontSize = 12.sp,
+                            text = "Android Play Protect may warn for any APK installed outside Google Play. Verify you downloaded this build from your own release source.",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
 
+                // Destructive Action (requires confirmation dialog)
                 OutlinedButton(
                     onClick = { confirmWipe = true },
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, WarmCoral.copy(alpha = 0.5f)),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, WarmCoral.copy(alpha = 0.55f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Wipe Saved Profile, Friends & Vault History",
+                        text = "Erase Saved Profile & History",
                         color = WarmCoral,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
+            }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    TextButton(onClick = onDismiss) {
-                        Text("Close")
-                    }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text("Close")
                 }
             }
         }
@@ -265,39 +286,51 @@ fun SecurityShieldDialog(
 }
 
 @Composable
-private fun SecurityCheckRow(title: String, detail: String, verified: Boolean) {
-    LiquidGlassSurface(
-        shape = RoundedCornerShape(16.dp),
-        accentTint = if (verified) SuccessGreen else PrimaryBlue,
-        elevation = 2.dp,
+private fun SecurityStatusCard(
+    title: String,
+    explanation: String,
+    statusLabel: String,
+    statusColor: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_check),
-                contentDescription = null,
-                tint = if (verified) SuccessGreen else PrimaryBlue,
-                modifier = Modifier
-                    .padding(top = 2.dp)
-                    .size(18.dp)
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontSize = 13.sp
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
                 )
-                Text(
-                    text = detail,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = statusColor.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = statusLabel,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = statusColor,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
             }
+            Text(
+                text = explanation,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -321,10 +354,11 @@ fun AppLockScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            LiquidGlassSurface(
-                shape = RoundedCornerShape(30.dp),
-                accentTint = PrimaryBlue,
-                elevation = 16.dp,
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shadowElevation = 16.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -336,9 +370,9 @@ fun AppLockScreen(
                     androidx.compose.foundation.Image(
                         painter = painterResource(R.drawable.ic_app_logo),
                         contentDescription = "FILE TRANSFER",
-                        modifier = Modifier.size(72.dp)
+                        modifier = Modifier.size(64.dp)
                     )
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
                     Text(
                         text = "FILE TRANSFER Locked",
                         style = MaterialTheme.typography.headlineSmall,
@@ -346,21 +380,21 @@ fun AppLockScreen(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = displayName?.let { "Protected Vault for $it" } ?: "Verify to open your transfers",
+                        text = displayName?.let { "Locked for $it" } ?: "Verify to open your transfers",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
 
                     if (hasPinSet) {
-                        Spacer(modifier = Modifier.height(22.dp))
+                        Spacer(modifier = Modifier.height(20.dp))
                         OutlinedTextField(
                             value = pinInput,
                             onValueChange = { raw ->
                                 pinInput = raw.filter { it.isDigit() }.take(6)
                                 pinError = null
                             },
-                            label = { Text("Enter Vault PIN") },
+                            label = { Text("Enter App PIN") },
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                             singleLine = true,
@@ -375,12 +409,12 @@ fun AppLockScreen(
                                     pinError = "Incorrect PIN"
                                 }
                             },
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
                         ) {
-                            Text("Unlock Vault", fontWeight = FontWeight.Bold)
+                            Text("Unlock", fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -388,12 +422,12 @@ fun AppLockScreen(
                         Spacer(modifier = Modifier.height(12.dp))
                         OutlinedButton(
                             onClick = onRequestSystemUnlock,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
                         ) {
-                            Text("Unlock with Fingerprint / Phone Lock")
+                            Text("Unlock with Fingerprint / Screen Lock")
                         }
                     }
                 }

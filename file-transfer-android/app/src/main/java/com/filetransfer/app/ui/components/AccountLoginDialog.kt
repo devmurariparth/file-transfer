@@ -42,7 +42,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -89,126 +88,109 @@ fun AccountLoginDialog(
     }
     var pinInput by remember { mutableStateOf("") }
     var nameError by remember { mutableStateOf<String?>(null) }
+    var emailError by remember { mutableStateOf<String?>(null) }
+    var pinError by remember { mutableStateOf<String?>(null) }
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        LiquidGlassSurface(
-            shape = RoundedCornerShape(28.dp),
-            accentTint = PrimaryBlue,
-            elevation = 14.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 18.dp)
-        ) {
-            Column(
+        OpaqueModalContainer {
+            // Fixed Non-Scrolling Header (Close button always reachable)
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(start = 20.dp, end = 8.dp, top = 16.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (currentProfile == null && pendingGoogleEmail == null) {
+                            "Sign In & Avatar"
+                        } else {
+                            "Profile & Backup"
+                        },
+                        style = MaterialTheme.typography.titleLarge,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Sign-in is optional — you can share files without an account.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_close),
+                        contentDescription = "Close",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Scrollable Body
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (currentProfile == null && pendingGoogleEmail == null) {
-                                "Sign In & Customize Avatar"
-                            } else {
-                                "Your Profile & Vault"
-                            },
-                            style = MaterialTheme.typography.titleLarge,
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = if (isHardwareVaultEncrypted) {
-                                "Protected by AndroidKeyStore AES-256-GCM"
-                            } else {
-                                "Set your name & Boy / Girl animated logo"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(painter = painterResource(R.drawable.ic_close), contentDescription = "Close")
-                    }
-                }
-
-                // Live Preview Banner showing logged-in / pending Google account cleanly
                 if (pendingGoogleEmail != null) {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = SuccessGreen.copy(alpha = 0.12f),
                         border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.45f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_check),
-                                contentDescription = null,
-                                tint = SuccessGreen,
-                                modifier = Modifier.size(20.dp)
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Google Account Linked", fontWeight = FontWeight.Bold, color = SuccessGreen, fontSize = 13.sp)
+                            Text(
+                                text = "$pendingGoogleEmail — enter your name below and tap Save.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Google Account Linked!",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = SuccessGreen
-                                )
-                                Text(
-                                    text = "$pendingGoogleEmail — Customize your Name & Animated Logo below, then tap Save.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
                         }
                     }
                 } else if (currentProfile != null) {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = SuccessGreen.copy(alpha = 0.10f),
-                        border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.35f)),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(14.dp),
+                            modifier = Modifier.padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            AnimatedAvatarLogo(
-                                avatar = pickedAvatar,
-                                size = 46.dp,
-                                animateRing = true
-                            )
+                            AnimatedAvatarLogo(avatar = pickedAvatar, size = 44.dp, animateRing = false)
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = currentProfile.displayName,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontSize = 15.sp
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = "${currentProfile.provider.displayLabel} • ${currentProfile.email}",
-                                    style = MaterialTheme.typography.bodyMedium,
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "$savedActivityCount saved activity log(s)",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    text = "$savedActivityCount saved transfer record(s)",
                                     fontSize = 11.sp,
                                     color = SuccessGreen
                                 )
@@ -217,49 +199,41 @@ fun AccountLoginDialog(
                     }
                 }
 
-                // Step 1: Quick Google System Account Picker
-                LiquidGlassSurface(
+                // Google Sign-In button (solid readable card)
+                Surface(
                     onClick = onRequestSystemGoogleSignIn,
-                    shape = RoundedCornerShape(16.dp),
-                    accentTint = Color(0xFFEA4335),
-                    elevation = 3.dp,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = Color(0xFFEA4335),
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(30.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = "G",
-                                    color = Color.White,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 15.sp
-                                )
+                                Text("G", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
                             }
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = if (pendingGoogleEmail != null || currentProfile?.provider == AuthProvider.GOOGLE) {
                                     "Switch Google Account"
                                 } else {
-                                    "Continue with Google Account"
+                                    "Continue with Google"
                                 },
-                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp
                             )
                             Text(
-                                text = "1-tap sign in using the Google account on your phone",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontSize = 11.sp,
+                                text = "Choose a Google account stored on this device",
+                                fontSize = 11.5.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -269,41 +243,36 @@ fun AccountLoginDialog(
                 if (deviceGoogleAccounts.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "Tap an account on this phone to sign in:",
+                            text = "Accounts on this device",
                             style = MaterialTheme.typography.labelMedium,
-                            fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         deviceGoogleAccounts.forEach { email ->
                             Surface(
                                 onClick = { onSelectDeviceGoogleEmail(email) },
                                 shape = RoundedCornerShape(12.dp),
-                                color = PrimaryBlue.copy(alpha = 0.08f),
-                                border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.25f)),
+                                color = MaterialTheme.colorScheme.primaryContainer,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
                                         text = email,
-                                        style = MaterialTheme.typography.labelLarge,
                                         fontSize = 13.sp,
-                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
                                     Text(
-                                        text = "Sign in ->",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontSize = 11.sp,
-                                        color = PrimaryBlue,
-                                        fontWeight = FontWeight.Bold
+                                        text = "Use",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
                                     )
                                 }
                             }
@@ -311,190 +280,220 @@ fun AccountLoginDialog(
                     }
                 }
 
-                // Step 2: Animated Boy & Girl Logo Selector (Zero hardcoded names!)
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "Select Your Animated Avatar Logo",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontSize = 13.sp
-                        )
+                // Balanced 2x2 Avatar Grid
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Choose Avatar",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    val pairs = AvatarChoice.entries.chunked(2)
+                    pairs.forEachIndexed { rowIdx, rowChoices ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            AvatarChoice.entries.forEachIndexed { index, choice ->
+                            rowChoices.forEachIndexed { colIdx, choice ->
+                                val globalIdx = rowIdx * 2 + colIdx
                                 val isSelected = pickedAvatar == choice
-                                val styleTag = if (choice.isBoy) {
-                                    "Boy ${index + 1}"
-                                } else {
-                                    "Girl ${index - 1}"
-                                }
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                val label = if (choice.isBoy) "Boy ${globalIdx + 1}" else "Girl ${globalIdx - 1}"
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceVariant,
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outlineVariant
+                                    ),
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(
-                                            if (isSelected) PrimaryBlue.copy(alpha = 0.16f)
-                                            else Color.Transparent
-                                        )
                                         .clickable {
                                             pickedAvatar = choice
                                             onUpdateAvatarOnly(choice)
                                         }
-                                        .padding(vertical = 8.dp, horizontal = 4.dp)
                                 ) {
-                                    AnimatedAvatarLogo(
-                                        avatar = choice,
-                                        size = 54.dp,
-                                        animateRing = isSelected
-                                    )
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = styleTag,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontSize = 11.sp,
-                                        color = if (isSelected) PrimaryBlue else MaterialTheme.colorScheme.onSurface,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 1
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        AnimatedAvatarLogo(avatar = choice, size = 40.dp, animateRing = false)
+                                        Text(
+                                            text = label,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                // Step 3: Enter Custom Name, Optional Email, Optional Security PIN
+                // Inputs with clear validation
                 OutlinedTextField(
                     value = displayName,
                     onValueChange = {
                         displayName = it
                         nameError = null
                     },
-                    label = { Text("Your Name (Shown Inside Animation & to Peers)") },
-                    placeholder = { Text("Enter your name") },
+                    label = { Text("Display Name") },
+                    placeholder = { Text("Shown to nearby devices") },
                     singleLine = true,
                     isError = nameError != null,
                     supportingText = nameError?.let { msg -> { Text(msg) } },
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 OutlinedTextField(
                     value = emailInput,
-                    onValueChange = { emailInput = it },
-                    label = { Text("Email Address (Optional)") },
-                    placeholder = { Text("you@gmail.com") },
+                    onValueChange = {
+                        emailInput = it
+                        emailError = null
+                    },
+                    label = { Text("Email (Optional)") },
+                    placeholder = { Text("name@example.com") },
                     singleLine = true,
                     enabled = pendingGoogleEmail == null,
+                    isError = emailError != null,
+                    supportingText = emailError?.let { msg -> { Text(msg) } },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 OutlinedTextField(
                     value = pinInput,
-                    onValueChange = { raw -> pinInput = raw.filter { it.isDigit() }.take(6) },
+                    onValueChange = { raw ->
+                        pinInput = raw.filter { it.isDigit() }.take(6)
+                        pinError = null
+                    },
                     label = {
                         Text(
                             if (!currentProfile?.pinVerifier.isNullOrBlank()) {
-                                "Change Security PIN (Optional, 4-6 digits)"
+                                "Change App PIN (Optional, 4-6 digits)"
                             } else {
-                                "Set Security PIN (Optional, 4-6 digits)"
+                                "App PIN (Optional, 4-6 digits)"
                             }
                         )
                     },
                     placeholder = { Text("Leave blank if not needed") },
                     singleLine = true,
+                    isError = pinError != null,
+                    supportingText = pinError?.let { msg -> { Text(msg) } },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 Button(
                     onClick = {
-                        if (displayName.trim().isEmpty()) {
-                            nameError = "Please enter your name first"
-                        } else {
-                            onCompleteAccountLogin(displayName, emailInput, pickedAvatar, pinInput)
+                        val trimmedName = displayName.trim()
+                        val trimmedEmail = emailInput.trim()
+                        var valid = true
+                        if (trimmedName.isEmpty()) {
+                            nameError = "Enter a display name."
+                            valid = false
+                        }
+                        if (trimmedEmail.isNotEmpty() && !trimmedEmail.contains('@')) {
+                            emailError = "Enter a valid email address or leave blank."
+                            valid = false
+                        }
+                        if (pinInput.isNotEmpty() && pinInput.length < 4) {
+                            pinError = "PIN must be 4 to 6 digits."
+                            valid = false
+                        }
+                        if (valid) {
+                            onCompleteAccountLogin(trimmedName, trimmedEmail, pickedAvatar, pinInput)
                         }
                     },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp)
+                        .height(48.dp)
                 ) {
                     Text(
-                        text = if (currentProfile == null) "Complete Sign In & Save Avatar" else "Update Name & Animated Logo",
+                        text = if (currentProfile == null) "Save Profile" else "Save Changes",
                         fontWeight = FontWeight.Bold,
                         color = Color.White
                     )
                 }
 
-                HorizontalDivider()
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                // Encrypted Backup Export / Restore
-                Text(
-                    text = if (isDeviceLockProtected) {
-                        "Encrypted Vault Backup (PIN / Fingerprint Protected)"
-                    } else {
-                        "Encrypted Vault Backup (JSON)"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onExportVaultBackup,
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        modifier = Modifier.weight(1f)
+                // Backup & Restore info
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Backup & Restore",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = buildString {
+                            if (isHardwareVaultEncrypted) {
+                                append("Local profile is encrypted using AndroidKeyStore. ")
+                            } else {
+                                append("Local profile is saved in private app storage. ")
+                            }
+                            if (isDeviceLockProtected) {
+                                append("Export requests your device lock when available.")
+                            } else {
+                                append("Export saves a JSON backup file to move settings across devices.")
+                            }
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Export Backup", fontSize = 12.sp, maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = onRestoreVaultBackup,
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Restore Backup", fontSize = 12.sp, maxLines = 1)
+                        OutlinedButton(
+                            onClick = onExportVaultBackup,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Export Backup", fontSize = 12.5.sp, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onRestoreVaultBackup,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Restore", fontSize = 12.5.sp, maxLines = 1)
+                        }
                     }
                 }
+            }
 
-                Text(
-                    text = "Tip: Apple Sign-In works natively inside the iOS (iPhone) app; backup JSON transfers your profile between phones.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (currentProfile != null) {
-                        TextButton(onClick = onSignOut) {
-                            Text("Sign Out", color = MaterialTheme.colorScheme.error)
-                        }
-                    } else {
-                        Spacer(modifier = Modifier.width(4.dp))
+            // Fixed Bottom Actions Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (currentProfile != null) {
+                    TextButton(onClick = onSignOut) {
+                        Text("Sign Out", color = MaterialTheme.colorScheme.error)
                     }
-                    TextButton(onClick = onDismiss) {
-                        Text("Close")
-                    }
+                } else {
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Close")
                 }
             }
         }
