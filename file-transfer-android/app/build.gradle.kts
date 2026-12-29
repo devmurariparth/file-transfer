@@ -20,8 +20,8 @@ android {
         applicationId = "com.filetransfer.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 13
-        versionName = "1.2.0"
+        versionCode = 14
+        versionName = "1.3.0"
 
         val envSignalingUrl = (System.getenv("SIGNALING_URL") ?: "").trim().trimEnd('/')
         val resolvedSignalingUrl = if (

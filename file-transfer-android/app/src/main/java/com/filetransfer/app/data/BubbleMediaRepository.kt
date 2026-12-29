@@ -15,54 +15,130 @@ import android.util.Size
 import java.io.ByteArrayOutputStream
 
 /**
- * Loads real device Photos/Videos/Files via MediaStore and SAF Folders, plus cached <12KB
- * WebP/JPEG thumbnails off the main thread for instant Bubble Share previews.
+ * Loads real device Images, Videos, Audio, Documents, Downloads, Other files via MediaStore
+ * and recursive SAF Folder trees, plus cached <12KB JPEG previews for Bubble Share.
  */
 object BubbleMediaRepository {
     private val thumbDataUrlCache = LruCache<String, String>(96)
     private val thumbBitmapCache = LruCache<String, Bitmap>(64)
 
-    fun loadRecentPhotos(context: Context, limit: Int = 60): List<BubbleMediaItem> {
+    private val docExtensions = setOf(
+        "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv", "rtf", "odt", "ods"
+    )
+
+    fun classifyFilter(
+        mimeType: String,
+        name: String,
+        fromDownloads: Boolean = false,
+        category: BubbleMediaCategory = BubbleMediaCategory.FILES
+    ): MyStuffFilter {
+        if (category == BubbleMediaCategory.FOLDERS) return MyStuffFilter.FOLDERS
+        if (fromDownloads) return MyStuffFilter.DOWNLOADS
+        val mime = mimeType.lowercase()
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return when {
+            mime.startsWith("image/") -> MyStuffFilter.IMAGES
+            mime.startsWith("video/") -> MyStuffFilter.VIDEOS
+            mime.startsWith("audio/") -> MyStuffFilter.AUDIO
+            mime == "application/pdf" ||
+                mime.startsWith("text/") ||
+                mime.contains("word") ||
+                mime.contains("excel") ||
+                mime.contains("sheet") ||
+                mime.contains("presentation") ||
+                mime.contains("powerpoint") ||
+                ext in docExtensions -> MyStuffFilter.DOCUMENTS
+            else -> MyStuffFilter.OTHER
+        }
+    }
+
+    fun loadRecentPhotos(context: Context, limit: Int = 80): List<BubbleMediaItem> {
         if (!DeviceStorageRepository.hasMediaReadPermission(context)) return emptyList()
         val results = mutableListOf<BubbleMediaItem>()
 
-        queryMedia(
-            context = context,
-            collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            isVideo = false,
-            limit = limit
-        ).let { results.addAll(it) }
-
-        queryMedia(
-            context = context,
-            collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-            isVideo = true,
-            limit = (limit / 2).coerceAtLeast(12)
-        ).let { results.addAll(it) }
-
+        results.addAll(
+            queryMedia(
+                context = context,
+                collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                isVideo = false,
+                limit = limit,
+                category = BubbleMediaCategory.PHOTOS,
+                forcedFilter = MyStuffFilter.IMAGES
+            )
+        )
+        results.addAll(
+            queryMedia(
+                context = context,
+                collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                isVideo = true,
+                limit = (limit / 2).coerceAtLeast(16),
+                category = BubbleMediaCategory.PHOTOS,
+                forcedFilter = MyStuffFilter.VIDEOS
+            )
+        )
         return results.take(limit)
     }
 
-    fun loadRecentFiles(context: Context, limit: Int = 50): List<BubbleMediaItem> {
+    fun loadRecentFiles(context: Context, limit: Int = 80): List<BubbleMediaItem> {
         if (!DeviceStorageRepository.hasMediaReadPermission(context)) return emptyList()
-        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            MediaStore.Downloads.EXTERNAL_CONTENT_URI
-        } else {
-            MediaStore.Files.getContentUri("external")
+        val results = mutableListOf<BubbleMediaItem>()
+
+        // Audio
+        results.addAll(
+            queryMedia(
+                context = context,
+                collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                isVideo = false,
+                limit = 30,
+                category = BubbleMediaCategory.FILES,
+                forcedFilter = MyStuffFilter.AUDIO
+            )
+        )
+
+        // Downloads (API 29+)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            results.addAll(
+                queryMedia(
+                    context = context,
+                    collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    isVideo = false,
+                    limit = 35,
+                    category = BubbleMediaCategory.FILES,
+                    forcedFilter = MyStuffFilter.DOWNLOADS
+                )
+            )
         }
-        val selection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) null else {
-            "${MediaStore.Files.FileColumns.MEDIA_TYPE} = ?"
-        }
-        val args = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) null else {
-            arrayOf(MediaStore.Files.FileColumns.MEDIA_TYPE_NONE.toString())
-        }
-        return queryMedia(context, collection, isVideo = false, limit = limit, category = BubbleMediaCategory.FILES, selection = selection, selectionArgs = args)
+
+        // Documents & Other files via MediaStore.Files
+        val filesCollection = MediaStore.Files.getContentUri("external")
+        val selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE} = ? AND ${MediaStore.MediaColumns.SIZE} > 0"
+        val args = arrayOf(MediaStore.Files.FileColumns.MEDIA_TYPE_NONE.toString())
+        results.addAll(
+            queryMedia(
+                context = context,
+                collection = filesCollection,
+                isVideo = false,
+                limit = limit,
+                category = BubbleMediaCategory.FILES,
+                selection = selection,
+                selectionArgs = args
+            )
+        )
+
+        return results.distinctBy { it.name.lowercase() to it.size }.take(limit)
     }
 
-    fun loadTreeFolderItems(context: Context, treeUri: Uri, limit: Int = 80): List<BubbleMediaItem> {
+    fun loadTreeFolderItems(
+        context: Context,
+        treeUri: Uri,
+        limit: Int = 120,
+        maxDepth: Int = 3
+    ): List<BubbleMediaItem> {
         val out = mutableListOf<BubbleMediaItem>()
-        try {
-            val docId = DocumentsContract.getTreeDocumentId(treeUri)
+        val rootDocId = try { DocumentsContract.getTreeDocumentId(treeUri) } catch (_: Throwable) { return emptyList() }
+
+        fun walk(docId: String, prefix: String, depth: Int) {
+            if (out.size >= limit || depth > maxDepth) return
             val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
             val projection = arrayOf(
                 DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -70,33 +146,45 @@ object BubbleMediaRepository {
                 DocumentsContract.Document.COLUMN_SIZE,
                 DocumentsContract.Document.COLUMN_MIME_TYPE
             )
-            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { c ->
-                val idIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                val nameIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                val sizeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
-                val mimeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
-                while (c.moveToNext() && out.size < limit) {
-                    val childId = if (idIdx >= 0) c.getString(idIdx) else continue
-                    val mime = if (mimeIdx >= 0) (c.getString(mimeIdx) ?: "application/octet-stream") else "application/octet-stream"
-                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) continue
-                    val name = if (nameIdx >= 0) (c.getString(nameIdx) ?: "file") else "file"
-                    val size = if (sizeIdx >= 0 && !c.isNull(sizeIdx)) c.getLong(sizeIdx).coerceAtLeast(0L) else 0L
-                    val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
-                    out.add(
-                        BubbleMediaItem(
-                            id = "dir_${childId.hashCode()}",
-                            uri = docUri,
-                            name = name,
-                            size = size,
-                            mimeType = mime,
-                            category = BubbleMediaCategory.FOLDERS,
-                            isVideo = mime.startsWith("video/")
+            try {
+                context.contentResolver.query(childrenUri, projection, null, null, null)?.use { c ->
+                    val idIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val sizeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                    val mimeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    while (c.moveToNext() && out.size < limit) {
+                        val childId = if (idIdx >= 0) c.getString(idIdx) else continue
+                        val mime = if (mimeIdx >= 0) (c.getString(mimeIdx) ?: "application/octet-stream") else "application/octet-stream"
+                        val rawName = if (nameIdx >= 0) (c.getString(nameIdx) ?: "file") else "file"
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            if (depth < maxDepth) {
+                                val nextPrefix = if (prefix.isEmpty()) rawName else "$prefix/$rawName"
+                                walk(childId, nextPrefix, depth + 1)
+                            }
+                            continue
+                        }
+                        val size = if (sizeIdx >= 0 && !c.isNull(sizeIdx)) c.getLong(sizeIdx).coerceAtLeast(0L) else 0L
+                        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
+                        val displayName = if (prefix.isEmpty()) rawName else "$prefix/$rawName"
+                        out.add(
+                            BubbleMediaItem(
+                                id = "dir_${childId.hashCode()}",
+                                uri = docUri,
+                                name = displayName,
+                                size = size,
+                                mimeType = mime,
+                                category = BubbleMediaCategory.FOLDERS,
+                                isVideo = mime.startsWith("video/"),
+                                filterTag = MyStuffFilter.FOLDERS
+                            )
                         )
-                    )
+                    }
                 }
+            } catch (_: Throwable) {
             }
-        } catch (_: Throwable) {
         }
+
+        walk(rootDocId, "", 0)
         return out
     }
 
@@ -122,13 +210,14 @@ object BubbleMediaRepository {
                 BubbleMediaCategory.FILES
             }
             BubbleMediaItem(
-                id = "pick_${uri.toString().hashCode()}_${size}",
+                id = "pick_${uri.toString().hashCode()}_$size",
                 uri = uri,
                 name = name,
                 size = size,
                 mimeType = mime,
                 category = cat,
-                isVideo = mime.startsWith("video/")
+                isVideo = mime.startsWith("video/"),
+                filterTag = classifyFilter(mime, name, fromDownloads = false, category = cat)
             )
         } catch (_: Throwable) {
             null
@@ -141,6 +230,7 @@ object BubbleMediaRepository {
         isVideo: Boolean,
         limit: Int,
         category: BubbleMediaCategory = BubbleMediaCategory.PHOTOS,
+        forcedFilter: MyStuffFilter? = null,
         selection: String? = null,
         selectionArgs: Array<String>? = null
     ): List<BubbleMediaItem> {
@@ -167,15 +257,17 @@ object BubbleMediaRepository {
                         if (isVideo) "video/mp4" else "application/octet-stream"
                     }
                     val contentUri = ContentUris.withAppendedId(collection, id)
+                    val tag = forcedFilter ?: classifyFilter(mime, name, fromDownloads = false, category = category)
                     out.add(
                         BubbleMediaItem(
-                            id = "${if (isVideo) "vid" else category.name.lowercase()}_$id",
+                            id = "${tag.name.lowercase()}_$id",
                             uri = contentUri,
                             name = name,
                             size = size,
                             mimeType = mime,
                             category = category,
-                            isVideo = isVideo || mime.startsWith("video/")
+                            isVideo = isVideo || mime.startsWith("video/"),
+                            filterTag = tag
                         )
                     )
                 }
@@ -211,7 +303,7 @@ object BubbleMediaRepository {
     }
 
     /**
-     * Generates a cached <12KB JPEG Base64 data URL preview for signaling over Cloudflare Worker WS.
+     * Generates a cached <12KB JPEG Base64 data URL preview for signaling over WS / WebRTC.
      */
     fun getOrBuildTinyPreviewDataUrl(context: Context, item: BubbleMediaItem): String {
         thumbDataUrlCache.get(item.id)?.let { return it }

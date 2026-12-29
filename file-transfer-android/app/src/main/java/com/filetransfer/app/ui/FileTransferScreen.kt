@@ -342,6 +342,7 @@ fun FileTransferScreen(
                             selectedIds = uiState.bubbleSelectedIds,
                             multiSelect = uiState.bubbleMultiSelect,
                             hasSystemOverlayPermission = uiState.hasSystemOverlayPermission,
+                            recentActivities = uiState.recentActivities,
                             onBack = { onNavigate(AppDestination.HOME) },
                             onOpenPairDevices = { onOpenQuickConnect(0) },
                             onRefreshMedia = onBubbleRefreshMedia,
@@ -380,74 +381,19 @@ fun FileTransferScreen(
             )
         }
 
-        // Full-screen Bubble Share receiver overlay (blue tint, 3D glossy bubbles, Center Preview Card, Top-Center Pill)
+        // Full-screen Bubble Share receiver overlay (blue tint, 3D glossy bubbles, Center Preview Card, Top-Center Pill w/ Accept/Reject)
         if (!uiState.isAppLocked) {
             BubbleReceiverOverlay(
                 overlayState = uiState.bubbleOverlayState,
                 animationsEnabled = uiState.bubbleSettings.animationsEnabled,
+                incomingOffer = if (uiState.currentScreen != AppDestination.TRANSFER_PROCESS) uiState.incomingOffer else null,
+                senderName = uiState.connectedPeerName,
+                onAcceptOffer = onAcceptIncomingOffer,
+                onDeclineOffer = onDeclineIncomingOffer,
+                onCancelTransfer = onCancelAllTransfers,
                 onDismiss = onBubbleDismissOverlay,
                 onOpenFile = onBubbleOpenReceived,
                 onShareFile = onBubbleShareReceived
-            )
-        }
-
-        // Incoming offer prompt when on Home or Nearby
-        val offer = uiState.incomingOffer
-        if (offer != null && uiState.currentScreen != AppDestination.TRANSFER_PROCESS && !uiState.isAppLocked) {
-            AlertDialog(
-                onDismissRequest = onDeclineIncomingOffer,
-                icon = {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_download),
-                        contentDescription = null,
-                        tint = PrimaryBlue,
-                        modifier = Modifier.size(28.dp)
-                    )
-                },
-                title = {
-                    Text(
-                        text = "${offer.files.size} incoming file${if (offer.files.size == 1) "" else "s"}",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "From ${uiState.connectedPeerName ?: "Connected Device"} (${FileTransferViewModel.formatBytes(offer.totalSize)})",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        offer.files.take(4).forEach { meta ->
-                            Text(
-                                text = "• ${meta.name}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (offer.files.size > 4) {
-                            Text(
-                                text = "+ ${offer.files.size - 4} more files",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = PrimaryBlue
-                            )
-                        }
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = onAcceptIncomingOffer,
-                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
-                    ) {
-                        Text("Receive & Save", color = Color.White)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = onDeclineIncomingOffer) {
-                        Text("Decline")
-                    }
-                }
             )
         }
 

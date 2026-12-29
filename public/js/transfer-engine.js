@@ -1185,6 +1185,7 @@ export class TransferEngine extends EventTarget {
       case 'OFFER_BATCH': {
         const files = msg.files || [];
         const isBubble = Boolean(msg.bubbleCommit) || this._pendingBubbleBatches.has(msg.batchId);
+        const shouldAutoAccept = Boolean(this.autoAccept);
         let totalSize = 0;
         for (const f of files) {
           totalSize += f.size || 0;
@@ -1196,19 +1197,19 @@ export class TransferEngine extends EventTarget {
             mimeType: f.mimeType || 'application/octet-stream',
             receivedBytes: 0,
             bubbleCommit: isBubble,
-            status: (this.autoAccept || isBubble) ? 'queued' : 'waiting-accept',
+            status: shouldAutoAccept ? 'queued' : 'waiting-accept',
             savedResult: null,
             autoSaved: false
           });
         }
         this.emit('queue-updated', this.getQueueSnapshot());
 
-        if (this.autoAccept || isBubble) {
+        if (shouldAutoAccept) {
           this._pendingBubbleBatches.delete(msg.batchId);
           await this.acceptIncomingBatch(msg.batchId, { hasUserGesture: false, preferFolder: false });
         } else {
-          this.incomingOffers.set(msg.batchId, { batchId: msg.batchId, files, totalSize });
-          this.emit('incoming-offer', { batchId: msg.batchId, files, totalSize });
+          this.incomingOffers.set(msg.batchId, { batchId: msg.batchId, files, totalSize, isBubble });
+          this.emit('incoming-offer', { batchId: msg.batchId, files, totalSize, isBubble });
         }
         break;
       }

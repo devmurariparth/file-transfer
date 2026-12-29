@@ -22,6 +22,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
@@ -30,6 +31,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
+import com.filetransfer.app.FileTransferViewModel
 import com.filetransfer.app.MainActivity
 import com.filetransfer.app.R
 import com.filetransfer.app.data.BubbleSettingsStore
@@ -42,24 +44,28 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
- * Official Android WindowManager Floating Bubble service for Bubble Share:
- * - Only starts when the user enables it AND grants SYSTEM_ALERT_WINDOW permission.
- * - Draggable around the screen with spring edge-snapping (left/right).
- * - Tap to expand/collapse a quick-share Liquid Glass card showing device status,
- *   active transfer progress, Quick Send, Receive, and Hide controls.
- * - Handles rotation cleanly and removes all views with zero leaks on stop.
+ * Redesigned official Android WindowManager Floating Bubble service:
+ * - Fixes right-edge clipping (expands panel LEFT when snapped right, RIGHT when snapped left).
+ * - Persists Hide/Disable state back to BubbleSettingsStore & FloatingBubbleStateBus.
+ * - Persists vertical position across restarts and clamps cleanly on screen rotation.
+ * - Uses scaledTouchSlop for reliable tap vs drag, cancels animators on destroy (zero leaks).
+ * - Shows live peer status, active transfer progress, speed (MB/s), Send, Receive & Hide actions.
  */
 class FloatingBubbleService : Service() {
 
     private var windowManager: WindowManager? = null
-    private var rootContainer: FrameLayout? = null
+    private var rootContainer: LinearLayout? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var bubbleView: FrameLayout? = null
+    private var bubbleIcon: ImageView? = null
     private var panelView: LinearLayout? = null
+    private var statusDot: View? = null
     private var statusTitle: TextView? = null
     private var statusDetail: TextView? = null
     private var progressBar: ProgressBar? = null
+    private var snapAnimator: ValueAnimator? = null
     private var isExpanded = false
+    private var snapSide = "right"
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -71,10 +77,7 @@ class FloatingBubbleService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP || intent?.action == ACTION_HIDE) {
-            if (intent.action == ACTION_STOP) {
-                val cur = BubbleSettingsStore.load(this)
-                BubbleSettingsStore.save(this, cur.copy(systemOverlayEnabled = false))
-            }
+            disableAndPersist()
             stopSelfSafely()
             return START_NOT_STICKY
         }
@@ -88,12 +91,15 @@ class FloatingBubbleService : Service() {
         if (rootContainer == null) {
             attachFloatingBubble()
             observeState()
+        } else {
+            applyLiveSettings()
         }
         return START_NOT_STICKY
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        collapsePanel()
         clampBubbleIntoBounds()
     }
 
@@ -103,6 +109,7 @@ class FloatingBubbleService : Service() {
     }
 
     override fun onDestroy() {
+        cancelSnapAnimator()
         removeFloatingBubble()
         serviceScope.cancel()
         super.onDestroy()
@@ -114,6 +121,17 @@ class FloatingBubbleService : Service() {
             value.toFloat(),
             resources.displayMetrics
         ).toInt()
+    }
+
+    private fun disableAndPersist() {
+        val cur = BubbleSettingsStore.load(this)
+        BubbleSettingsStore.save(this, cur.copy(systemOverlayEnabled = false))
+        FloatingBubbleStateBus.notifyOverlayHiddenByUser()
+    }
+
+    private fun cancelSnapAnimator() {
+        snapAnimator?.cancel()
+        snapAnimator = null
     }
 
     private fun startForegroundSafely() {
@@ -133,13 +151,51 @@ class FloatingBubbleService : Service() {
         }
     }
 
+    private fun applyLiveSettings() {
+        val settings = BubbleSettingsStore.load(this)
+        val sizePx = dp(settings.bubbleSizeDp)
+        bubbleView?.layoutParams = LinearLayout.LayoutParams(sizePx, sizePx)
+        bubbleIcon?.layoutParams = FrameLayout.LayoutParams(sizePx, sizePx)
+        rootContainer?.alpha = settings.bubbleOpacity.coerceIn(0.65f, 1.0f)
+        bubbleView?.requestLayout()
+        clampBubbleIntoBounds()
+    }
+
+    private fun rebuildRowOrder() {
+        val row = rootContainer ?: return
+        val bubble = bubbleView ?: return
+        val panel = panelView ?: return
+        val sizePx = dp(BubbleSettingsStore.load(this).bubbleSizeDp)
+
+        row.removeAllViews()
+        val bubbleLp = LinearLayout.LayoutParams(sizePx, sizePx)
+        val panelLp = LinearLayout.LayoutParams(dp(224), LinearLayout.LayoutParams.WRAP_CONTENT)
+        if (snapSide == "right") {
+            // Open LEFT of the bubble so panel NEVER clips off the right screen edge
+            panelLp.marginEnd = dp(8)
+            row.addView(panel, panelLp)
+            row.addView(bubble, bubbleLp)
+        } else {
+            panelLp.marginStart = dp(8)
+            row.addView(bubble, bubbleLp)
+            row.addView(panel, panelLp)
+        }
+    }
+
+    private fun updateWindowGravityForSide() {
+        val lp = bubbleParams ?: return
+        lp.gravity = Gravity.TOP or if (snapSide == "right") Gravity.END else Gravity.START
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private fun attachFloatingBubble() {
         val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
         windowManager = wm
         val settings = BubbleSettingsStore.load(this)
+        snapSide = settings.snapSide
         val sizePx = dp(settings.bubbleSizeDp)
         val dm = resources.displayMetrics
+        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop.coerceAtLeast(dp(6))
 
         val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -152,31 +208,32 @@ class FloatingBubbleService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = if (settings.snapSide == "left") dp(12) else (dm.widthPixels - sizePx - dp(12)).coerceAtLeast(0)
-            y = (dm.heightPixels * 0.34f).toInt()
+            gravity = Gravity.TOP or if (snapSide == "right") Gravity.END else Gravity.START
+            x = dp(10)
+            y = (dm.heightPixels * settings.bubblePosYFraction).toInt()
+                .coerceIn(dp(40), (dm.heightPixels - sizePx - dp(64)).coerceAtLeast(dp(40)))
         }
         bubbleParams = params
 
-        val wrapper = FrameLayout(this)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            alpha = settings.bubbleOpacity.coerceIn(0.65f, 1.0f)
         }
 
-        // Glossy floating bubble button
+        // Premium glossy floating bubble orb
         val bubble = FrameLayout(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#E62563EB"), Color.parseColor("#E60EA5E9"))
+                intArrayOf(Color.parseColor("#F02563EB"), Color.parseColor("#F00EA5E9"))
             ).apply {
                 shape = GradientDrawable.OVAL
-                setStroke(dp(2), Color.parseColor("#D9FFFFFF"))
+                setStroke(dp(2), Color.parseColor("#E6FFFFFF"))
             }
-            elevation = dp(10).toFloat()
+            elevation = dp(12).toFloat()
         }
         val icon = ImageView(this).apply {
             setImageResource(R.drawable.ic_swap_horiz)
@@ -185,94 +242,142 @@ class FloatingBubbleService : Service() {
         }
         bubble.addView(icon, FrameLayout.LayoutParams(sizePx, sizePx))
         bubbleView = bubble
+        bubbleIcon = icon
 
-        // Expanded frosted control pill card
+        // Expanded Liquid Glass quick control card
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             setPadding(dp(14), dp(12), dp(14), dp(12))
             background = GradientDrawable().apply {
                 cornerRadius = dp(20).toFloat()
-                setColor(Color.parseColor("#EB0F172A"))
-                setStroke(dp(1), Color.parseColor("#5538BDF8"))
+                setColor(Color.parseColor("#F00B1220"))
+                setStroke(dp(1), Color.parseColor("#6638BDF8"))
             }
-            elevation = dp(12).toFloat()
+            elevation = dp(14).toFloat()
+        }
+
+        val headRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val dot = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#F59E0B"))
+            }
         }
         val title = TextView(this).apply {
             text = "Bubble Share"
             setTextColor(Color.WHITE)
             textSize = 13.5f
             typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
         }
+        headRow.addView(dot, LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(7) })
+        headRow.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
         val detail = TextView(this).apply {
-            text = "Ready to share"
+            text = "Tap Send or Receive"
             setTextColor(Color.parseColor("#CBD5E1"))
             textSize = 11.5f
+            maxLines = 2
+            setPadding(0, dp(3), 0, 0)
         }
         val prog = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = 0
             visibility = View.GONE
         }
-        val btnRow = LinearLayout(this).apply {
+
+        val btnRow1 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(8), 0, 0)
+            setPadding(0, dp(10), 0, 0)
         }
-        val openBtn = makePillButton("Open / Send", "#2563EB") {
+        val sendBtn = makePillButton("Quick Send", "#2563EB") {
+            collapsePanel()
             launchAppDestination(OPEN_BUBBLE_EXTRA)
         }
-        val hideBtn = makePillButton("Hide", "#334155") {
+        val recvBtn = makePillButton("Receive", "#0F766E") {
+            collapsePanel()
+            launchAppDestination(OPEN_RECEIVE_EXTRA)
+        }
+        btnRow1.addView(sendBtn, LinearLayout.LayoutParams(0, dp(32), 1f).apply { marginEnd = dp(6) })
+        btnRow1.addView(recvBtn, LinearLayout.LayoutParams(0, dp(32), 1f))
+
+        val btnRow2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(6), 0, 0)
+        }
+        val appBtn = makePillButton("Open App", "#334155") {
+            collapsePanel()
+            launchAppDestination(OPEN_BUBBLE_EXTRA)
+        }
+        val hideBtn = makePillButton("Hide", "#7F1D1D") {
+            disableAndPersist()
             stopSelfSafely()
         }
-        btnRow.addView(openBtn, LinearLayout.LayoutParams(0, dp(32), 1f).apply { marginEnd = dp(6) })
-        btnRow.addView(hideBtn, LinearLayout.LayoutParams(0, dp(32), 1f))
+        btnRow2.addView(appBtn, LinearLayout.LayoutParams(0, dp(30), 1f).apply { marginEnd = dp(6) })
+        btnRow2.addView(hideBtn, LinearLayout.LayoutParams(0, dp(30), 1f))
 
-        panel.addView(title)
+        panel.addView(headRow)
         panel.addView(detail)
-        panel.addView(prog, LinearLayout.LayoutParams(dp(196), dp(8)).apply { topMargin = dp(6) })
-        panel.addView(btnRow, LinearLayout.LayoutParams(dp(196), LinearLayout.LayoutParams.WRAP_CONTENT))
+        panel.addView(prog, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(8)).apply { topMargin = dp(6) })
+        panel.addView(btnRow1)
+        panel.addView(btnRow2)
+
         panelView = panel
+        statusDot = dot
         statusTitle = title
         statusDetail = detail
         progressBar = prog
+        rootContainer = row
 
-        row.addView(bubble, LinearLayout.LayoutParams(sizePx, sizePx))
-        row.addView(panel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            marginStart = dp(8)
-        })
-        wrapper.addView(row)
+        rebuildRowOrder()
 
         var downRawX = 0f
         var downRawY = 0f
-        var startX = 0
         var startY = 0
+        var startCenterX = 0f
         var moved = false
 
         bubble.setOnTouchListener { _, event ->
             val lp = bubbleParams ?: return@setOnTouchListener false
+            val screenW = resources.displayMetrics.widthPixels
+            val screenH = resources.displayMetrics.heightPixels
+            val curSize = dp(BubbleSettingsStore.load(this).bubbleSizeDp)
+
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    cancelSnapAnimator()
                     downRawX = event.rawX
                     downRawY = event.rawY
-                    startX = lp.x
                     startY = lp.y
+                    startCenterX = if (snapSide == "right") (screenW - lp.x - curSize / 2f) else (lp.x + curSize / 2f)
                     moved = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - downRawX).toInt()
-                    val dy = (event.rawY - downRawY).toInt()
-                    if (abs(dx) > dp(6) || abs(dy) > dp(6)) moved = true
-                    lp.x = startX + dx
-                    lp.y = (startY + dy).coerceIn(dp(24), (resources.displayMetrics.heightPixels - sizePx - dp(40)).coerceAtLeast(dp(24)))
-                    try { wm.updateViewLayout(wrapper, lp) } catch (_: Throwable) {}
+                    val dx = event.rawX - downRawX
+                    val dy = event.rawY - downRawY
+                    if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
+                        moved = true
+                        if (isExpanded) collapsePanel()
+                    }
+                    if (moved) {
+                        val absX = (startCenterX + dx - curSize / 2f).toInt().coerceIn(0, (screenW - curSize).coerceAtLeast(0))
+                        lp.gravity = Gravity.TOP or Gravity.START
+                        lp.x = absX
+                        lp.y = (startY + dy.toInt()).coerceIn(dp(28), (screenH - curSize - dp(48)).coerceAtLeast(dp(28)))
+                        try { wm.updateViewLayout(row, lp) } catch (_: Throwable) {}
+                    }
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     if (!moved) {
                         toggleExpanded()
                     } else {
-                        snapToNearestEdge(wrapper, sizePx)
+                        snapToNearestEdge(row, curSize)
                     }
                     true
                 }
@@ -281,8 +386,7 @@ class FloatingBubbleService : Service() {
         }
 
         try {
-            wm.addView(wrapper, params)
-            rootContainer = wrapper
+            wm.addView(row, params)
         } catch (_: Throwable) {
             stopSelfSafely()
         }
@@ -306,6 +410,15 @@ class FloatingBubbleService : Service() {
     private fun toggleExpanded() {
         isExpanded = !isExpanded
         panelView?.visibility = if (isExpanded) View.VISIBLE else View.GONE
+        updateWindowGravityForSide()
+        rebuildRowOrder()
+        clampBubbleIntoBounds()
+    }
+
+    private fun collapsePanel() {
+        if (!isExpanded) return
+        isExpanded = false
+        panelView?.visibility = View.GONE
         clampBubbleIntoBounds()
     }
 
@@ -313,24 +426,38 @@ class FloatingBubbleService : Service() {
         val lp = bubbleParams ?: return
         val wm = windowManager ?: return
         val screenW = resources.displayMetrics.widthPixels
-        val targetX = if (lp.x + sizePx / 2 < screenW / 2) {
-            dp(10)
-        } else {
-            (screenW - sizePx - dp(10)).coerceAtLeast(dp(10))
-        }
-        val side = if (targetX < screenW / 2) "left" else "right"
-        val cur = BubbleSettingsStore.load(this)
-        BubbleSettingsStore.save(this, cur.copy(snapSide = side))
+        val screenH = resources.displayMetrics.heightPixels
+        val isLeft = (lp.x + sizePx / 2) < (screenW / 2)
+        val targetStartX = if (isLeft) dp(10) else (screenW - sizePx - dp(10)).coerceAtLeast(dp(10))
+        snapSide = if (isLeft) "left" else "right"
 
-        val animator = ValueAnimator.ofInt(lp.x, targetX).apply {
-            duration = 200L
+        val yFrac = (lp.y.toFloat() / screenH.coerceAtLeast(1)).coerceIn(0.08f, 0.84f)
+        val cur = BubbleSettingsStore.load(this)
+        BubbleSettingsStore.save(this, cur.copy(snapSide = snapSide, bubblePosYFraction = yFrac))
+
+        cancelSnapAnimator()
+        snapAnimator = ValueAnimator.ofInt(lp.x, targetStartX).apply {
+            duration = if (cur.animationsEnabled) 210L else 0L
             interpolator = DecelerateInterpolator()
             addUpdateListener { va ->
+                if (rootContainer == null) {
+                    cancel()
+                    return@addUpdateListener
+                }
                 lp.x = va.animatedValue as Int
                 try { wm.updateViewLayout(view, lp) } catch (_: Throwable) {}
             }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (rootContainer == null) return
+                    lp.gravity = Gravity.TOP or if (snapSide == "right") Gravity.END else Gravity.START
+                    lp.x = dp(10)
+                    rebuildRowOrder()
+                    try { wm.updateViewLayout(view, lp) } catch (_: Throwable) {}
+                }
+            })
+            start()
         }
-        animator.start()
     }
 
     private fun clampBubbleIntoBounds() {
@@ -339,16 +466,28 @@ class FloatingBubbleService : Service() {
         val wm = windowManager ?: return
         val dm = resources.displayMetrics
         val sizePx = dp(BubbleSettingsStore.load(this).bubbleSizeDp)
-        lp.x = lp.x.coerceIn(dp(8), (dm.widthPixels - sizePx - dp(8)).coerceAtLeast(dp(8)))
-        lp.y = lp.y.coerceIn(dp(24), (dm.heightPixels - sizePx - dp(40)).coerceAtLeast(dp(24)))
+        lp.gravity = Gravity.TOP or if (snapSide == "right") Gravity.END else Gravity.START
+        lp.x = dp(10)
+        lp.y = lp.y.coerceIn(dp(28), (dm.heightPixels - sizePx - dp(48)).coerceAtLeast(dp(28)))
         try { wm.updateViewLayout(view, lp) } catch (_: Throwable) {}
     }
 
     private fun observeState() {
         serviceScope.launch {
             FloatingBubbleStateBus.snapshot.collect { snap ->
+                val connected = !snap.peerName.isNullOrBlank()
+                (statusDot?.background as? GradientDrawable)?.setColor(
+                    Color.parseColor(if (connected) "#10B981" else "#F59E0B")
+                )
                 statusTitle?.text = snap.peerName ?: "Bubble Share"
-                statusDetail?.text = snap.statusLine
+                val speedTxt = if (snap.isTransferring && snap.speedBytesPerSec > 0L) {
+                    " • ${FileTransferViewModel.formatSpeed(snap.speedBytesPerSec)}"
+                } else ""
+                statusDetail?.text = if (snap.isTransferring) {
+                    "${snap.activeFileName.ifBlank { "Transferring" }} (${snap.progressPct}%)$speedTxt"
+                } else {
+                    snap.statusLine
+                }
                 progressBar?.visibility = if (snap.isTransferring) View.VISIBLE else View.GONE
                 progressBar?.progress = snap.progressPct.coerceIn(0, 100)
             }
@@ -364,6 +503,7 @@ class FloatingBubbleService : Service() {
     }
 
     private fun removeFloatingBubble() {
+        cancelSnapAnimator()
         val view = rootContainer ?: return
         rootContainer = null
         try { windowManager?.removeView(view) } catch (_: Throwable) {}
@@ -410,7 +550,7 @@ class FloatingBubbleService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("Bubble Share Active")
-            .setContentText("Tap bubble to expand quick send & receive controls")
+            .setContentText("Tap bubble to expand Quick Send & Receive controls")
             .setOngoing(true)
             .setSilent(true)
             .setContentIntent(openPi)
@@ -420,6 +560,7 @@ class FloatingBubbleService : Service() {
 
     companion object {
         const val OPEN_BUBBLE_EXTRA = "open_bubble_share"
+        const val OPEN_RECEIVE_EXTRA = "open_quick_receive"
         private const val CHANNEL_ID = "floating_bubble_share"
         private const val NOTIFICATION_ID = 4112
         private const val ACTION_START = "com.filetransfer.app.action.BUBBLE_START"

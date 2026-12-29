@@ -1,8 +1,11 @@
 package com.filetransfer.app
 
+import com.filetransfer.app.data.BubbleMediaCategory
+import com.filetransfer.app.data.BubbleMediaRepository
 import com.filetransfer.app.data.BubbleOverlayUiState
 import com.filetransfer.app.data.BubbleStage
 import com.filetransfer.app.data.BubbleStateEngine
+import com.filetransfer.app.data.MyStuffFilter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -61,5 +64,17 @@ class BubbleShareStateMachineTest {
         assertEquals("bubble:cancel", BubbleStateEngine.normalizeEventType("bubble:drag-cancel"))
         assertEquals("bubble:commit", BubbleStateEngine.normalizeEventType("bubble:drop-commit"))
         assertEquals("bubble:heartbeat", BubbleStateEngine.normalizeEventType("bubble:heartbeat"))
+    }
+
+    @Test
+    fun `MyStuffFilter classifies images, videos, audio, documents, downloads, folders, and other accurately`() {
+        assertEquals(MyStuffFilter.IMAGES, BubbleMediaRepository.classifyFilter("image/jpeg", "photo.jpg"))
+        assertEquals(MyStuffFilter.VIDEOS, BubbleMediaRepository.classifyFilter("video/mp4", "clip.mp4"))
+        assertEquals(MyStuffFilter.AUDIO, BubbleMediaRepository.classifyFilter("audio/mpeg", "song.mp3"))
+        assertEquals(MyStuffFilter.DOCUMENTS, BubbleMediaRepository.classifyFilter("application/pdf", "report.pdf"))
+        assertEquals(MyStuffFilter.DOCUMENTS, BubbleMediaRepository.classifyFilter("application/octet-stream", "notes.docx"))
+        assertEquals(MyStuffFilter.DOWNLOADS, BubbleMediaRepository.classifyFilter("application/zip", "bundle.zip", fromDownloads = true))
+        assertEquals(MyStuffFilter.FOLDERS, BubbleMediaRepository.classifyFilter("image/png", "sub/a.png", category = BubbleMediaCategory.FOLDERS))
+        assertEquals(MyStuffFilter.OTHER, BubbleMediaRepository.classifyFilter("application/octet-stream", "archive.bin"))
     }
 }

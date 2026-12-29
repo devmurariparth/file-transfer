@@ -7,7 +7,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -29,6 +28,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -61,6 +62,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -115,6 +118,9 @@ import com.filetransfer.app.data.BubbleOverlayUiState
 import com.filetransfer.app.data.BubbleSettings
 import com.filetransfer.app.data.BubbleStage
 import com.filetransfer.app.data.BubbleStateEngine
+import com.filetransfer.app.data.IncomingBatchOffer
+import com.filetransfer.app.data.MyStuffFilter
+import com.filetransfer.app.data.TransferActivityEntry
 import com.filetransfer.app.ui.theme.PrimaryBlue
 import com.filetransfer.app.ui.theme.SecondaryEmerald
 import kotlinx.coroutines.Dispatchers
@@ -123,11 +129,21 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
 
+/**
+ * Completely redesigned Android Bubble Share experience:
+ * - Fixes drag coordinate offset bug by subtracting rootOriginX/rootOriginY from positionInRoot().
+ * - Eliminates fake "Sent to device" toast when disconnected (honestly queues & opens pairing).
+ * - Full "My Stuff" filter bar (All, Images, Videos, Audio, Documents, Downloads, Other, Folders) + search.
+ * - Multi-select counter + total selected size + recent transfers strip.
+ * - Scroll-safe long-press drag-to-edge with 16%/22% hysteresis, glowing auras, haptics & 1s heartbeat.
+ * - Supports Android split-screen Drag & Drop via Modifier.dragAndDropTarget.
+ */
 @Composable
 fun BubbleShareScreen(
     connectedPeerName: String?,
@@ -138,6 +154,7 @@ fun BubbleShareScreen(
     selectedIds: Set<String>,
     multiSelect: Boolean,
     hasSystemOverlayPermission: Boolean,
+    recentActivities: List<TransferActivityEntry> = emptyList(),
     onBack: () -> Unit,
     onOpenPairDevices: () -> Unit,
     onRefreshMedia: () -> Unit,
@@ -158,15 +175,16 @@ fun BubbleShareScreen(
     onDroppedUris: (List<Uri>) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
     var showSettings by remember { mutableStateOf(false) }
     var isDropTargeted by remember { mutableStateOf(false) }
     var toastText by remember { mutableStateOf<String?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var activeFilter by remember { mutableStateOf(MyStuffFilter.ALL) }
 
-    // Drag gesture state
+    // Drag gesture state — rootOrigin fixes status bar / Scaffold offset bug
     var draggedItem by remember { mutableStateOf<BubbleMediaItem?>(null) }
     var draggedBatch by remember { mutableStateOf<List<BubbleMediaItem>>(emptyList()) }
     var dragFingerX by remember { mutableFloatStateOf(0f) }
@@ -175,9 +193,20 @@ fun BubbleShareScreen(
     var activeTransferId by remember { mutableStateOf<String?>(null) }
     var heartbeatJob by remember { mutableStateOf<Job?>(null) }
     var rootWidthPx by remember { mutableFloatStateOf(1f) }
+    var rootOriginX by remember { mutableFloatStateOf(0f) }
+    var rootOriginY by remember { mutableFloatStateOf(0f) }
 
-    val filteredItems = remember(items, activeCategory) {
-        items.filter { it.category == activeCategory }
+    val filteredItems = remember(items, activeFilter, searchQuery) {
+        val q = searchQuery.trim().lowercase(Locale.US)
+        items.filter { item ->
+            val matchFilter = activeFilter == MyStuffFilter.ALL || item.filterTag == activeFilter
+            val matchSearch = q.isEmpty() || item.name.lowercase(Locale.US).contains(q)
+            matchFilter && matchSearch
+        }
+    }
+
+    val selectedTotalSize = remember(items, selectedIds) {
+        items.filter { it.id in selectedIds }.sumOf { it.size }
     }
 
     fun stopHeartbeat() {
@@ -194,12 +223,15 @@ fun BubbleShareScreen(
             override fun onEntered(event: DragAndDropEvent) {
                 isDropTargeted = true
             }
+
             override fun onExited(event: DragAndDropEvent) {
                 isDropTargeted = false
             }
+
             override fun onEnded(event: DragAndDropEvent) {
                 isDropTargeted = false
             }
+
             override fun onDrop(event: DragAndDropEvent): Boolean {
                 isDropTargeted = false
                 val dragEvent = event.toAndroidDragEvent()
@@ -210,7 +242,7 @@ fun BubbleShareScreen(
                 }
                 if (uris.isEmpty()) return false
                 onDroppedUris(uris)
-                toastText = "Added ${uris.size} item${if (uris.size == 1) "" else "s"} to transfer"
+                toastText = "Added ${uris.size} item${if (uris.size == 1) "" else "s"} to My stuff"
                 return true
             }
         }
@@ -218,8 +250,19 @@ fun BubbleShareScreen(
 
     LaunchedEffect(toastText) {
         if (toastText != null) {
-            delay(2400L)
+            delay(2800L)
             toastText = null
+        }
+    }
+
+    fun handleSendBatch(tid: String, batch: List<BubbleMediaItem>, edge: String) {
+        if (batch.isEmpty()) return
+        onCommitSend(tid, batch, edge)
+        if (connectedPeerName != null) {
+            toastText = "Sending ${batch.size} item${if (batch.size == 1) "" else "s"} to $connectedPeerName"
+        } else {
+            toastText = "Queued ${batch.size} item${if (batch.size == 1) "" else "s"} — pair a device to send"
+            onOpenPairDevices()
         }
     }
 
@@ -228,6 +271,9 @@ fun BubbleShareScreen(
             .fillMaxSize()
             .onGloballyPositioned { coords ->
                 rootWidthPx = coords.size.width.toFloat().coerceAtLeast(1f)
+                val origin = coords.positionInRoot()
+                rootOriginX = origin.x
+                rootOriginY = origin.y
             }
     ) {
         Column(
@@ -235,13 +281,13 @@ fun BubbleShareScreen(
                 .fillMaxSize()
                 .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
-            // Top bar: <- Bubble Share | Refresh | Settings
+            // Premium Glass Top Bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     IconButton(onClick = onBack) {
                         Icon(
                             painter = painterResource(id = R.drawable.ic_arrow_back),
@@ -249,41 +295,65 @@ fun BubbleShareScreen(
                             tint = MaterialTheme.colorScheme.onBackground
                         )
                     }
-                    Text(
-                        text = "Bubble Share",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton(onClick = onRefreshMedia) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_refresh),
-                            contentDescription = "Refresh",
-                            tint = MaterialTheme.colorScheme.onBackground
+                    Column {
+                        Text(
+                            text = "Bubble Share",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "Android ↔ Windows • Wi-Fi & 500+ km",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    IconButton(onClick = { showSettings = true }) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_settings),
-                            contentDescription = "Bubble Share Settings",
-                            tint = MaterialTheme.colorScheme.onBackground
-                        )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(
+                        onClick = onRefreshMedia,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_refresh),
+                                contentDescription = "Refresh",
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = { showSettings = true },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_settings),
+                                contentDescription = "Bubble Share Settings",
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // Active Device Card (Liquid Glass)
+            // Active Device Glass Card
             Surface(
                 shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                 border = BorderStroke(
-                    1.dp,
-                    if (connectedPeerName != null) SecondaryEmerald.copy(alpha = 0.45f)
+                    1.2.dp,
+                    if (connectedPeerName != null) SecondaryEmerald.copy(alpha = 0.55f)
                     else MaterialTheme.colorScheme.outlineVariant
                 ),
+                shadowElevation = 4.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onOpenPairDevices)
@@ -295,16 +365,21 @@ fun BubbleShareScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(PrimaryBlue.copy(alpha = 0.14f)),
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(15.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    if (connectedPeerName != null) listOf(SecondaryEmerald.copy(alpha = 0.25f), PrimaryBlue.copy(alpha = 0.16f))
+                                    else listOf(PrimaryBlue.copy(alpha = 0.18f), Color(0xFF0EA5E9).copy(alpha = 0.12f))
+                                )
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             painter = painterResource(id = R.drawable.ic_laptop),
                             contentDescription = null,
-                            tint = PrimaryBlue,
-                            modifier = Modifier.size(22.dp)
+                            tint = if (connectedPeerName != null) SecondaryEmerald else PrimaryBlue,
+                            modifier = Modifier.size(23.dp)
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -318,37 +393,38 @@ fun BubbleShareScreen(
                             Text(
                                 text = connectedPeerName ?: "No device connected",
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                         Text(
                             text = if (connectedPeerName != null) {
-                                "Ready. Drag to either edge to send."
+                                "Ready • Hold & drag any item to either edge"
                             } else {
-                                "Tap to pair nearby Wi-Fi, QR, or 6-digit code."
+                                "Tap to pair Windows PC or Android (QR / Wi-Fi / Code)"
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 11.5.sp
                         )
                     }
                     Text(
                         text = if (connectedPeerName != null) "Switch" else "Pair",
                         style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = PrimaryBlue,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (connectedPeerName != null) SecondaryEmerald else PrimaryBlue,
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(PrimaryBlue.copy(alpha = 0.12f))
-                            .padding(horizontal = 11.dp, vertical = 6.dp)
+                            .background((if (connectedPeerName != null) SecondaryEmerald else PrimaryBlue).copy(alpha = 0.14f))
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Quick Send / Quick Receive / Overlay chips
+            // Quick Send / Receive / Floating Bubble controls
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -359,15 +435,15 @@ fun BubbleShareScreen(
                     modifier = Modifier
                         .weight(1f)
                         .clickable {
-                            when (activeCategory) {
-                                BubbleMediaCategory.PHOTOS -> onPickPhotos()
-                                BubbleMediaCategory.FOLDERS -> onPickFolder()
-                                BubbleMediaCategory.FILES -> onPickFiles()
+                            when (activeFilter) {
+                                MyStuffFilter.IMAGES, MyStuffFilter.VIDEOS -> onPickPhotos()
+                                MyStuffFilter.FOLDERS -> onPickFolder()
+                                else -> onPickFiles()
                             }
                         }
                 ) {
                     Row(
-                        modifier = Modifier.padding(vertical = 9.dp),
+                        modifier = Modifier.padding(vertical = 10.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -378,7 +454,7 @@ fun BubbleShareScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Quick Send", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        Text("Quick Send", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
                     }
                 }
                 Surface(
@@ -389,7 +465,7 @@ fun BubbleShareScreen(
                         .clickable(onClick = onQuickReceive)
                 ) {
                     Row(
-                        modifier = Modifier.padding(vertical = 9.dp),
+                        modifier = Modifier.padding(vertical = 10.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -400,7 +476,7 @@ fun BubbleShareScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Receive", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        Text("Receive", fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
                     }
                 }
                 Surface(
@@ -418,31 +494,29 @@ fun BubbleShareScreen(
                     }
                 ) {
                     Text(
-                        text = if (settings.systemOverlayEnabled && hasSystemOverlayPermission) "Bubble ON" else "Bubble",
+                        text = if (settings.systemOverlayEnabled && hasSystemOverlayPermission) "Bubble ON" else "Float",
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         color = if (settings.systemOverlayEnabled && hasSystemOverlayPermission) SecondaryEmerald else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp)
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Drag here, Drop there zone (Android dragAndDropTarget + tap picker)
+            // Drag here, Drop there zone
             Surface(
                 shape = RoundedCornerShape(18.dp),
-                color = if (isDropTargeted) PrimaryBlue.copy(alpha = 0.16f) else PrimaryBlue.copy(alpha = 0.07f),
+                color = if (isDropTargeted) PrimaryBlue.copy(alpha = 0.18f) else PrimaryBlue.copy(alpha = 0.07f),
                 border = BorderStroke(
                     1.5.dp,
-                    if (isDropTargeted) PrimaryBlue else PrimaryBlue.copy(alpha = 0.35f)
+                    if (isDropTargeted) Color(0xFF38BDF8) else PrimaryBlue.copy(alpha = 0.35f)
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .dragAndDropTarget(
-                        shouldStartDragAndDrop = { event ->
-                            event.mimeTypes().isNotEmpty()
-                        },
+                        shouldStartDragAndDrop = { event -> event.mimeTypes().isNotEmpty() },
                         target = dragTarget
                     )
                     .clickable(onClick = onPickFiles)
@@ -452,41 +526,49 @@ fun BubbleShareScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_upload),
-                        contentDescription = null,
-                        tint = PrimaryBlue,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(PrimaryBlue.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_upload),
+                            contentDescription = null,
+                            tint = PrimaryBlue,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (isDropTargeted) "Drop now to send!" else "Drag here, Drop there",
+                            text = if (isDropTargeted) "Drop now to queue!" else "Drag here, Drop there",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.ExtraBold,
                             color = PrimaryBlue
                         )
                         Text(
-                            text = "Drop from split-screen Files/Gallery or tap to pick multiple items.",
+                            text = "Drop from split-screen Files/Gallery or tap to pick items.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 11.5.sp
+                            fontSize = 11.sp
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // "My stuff" Header + count + Multi-select + Send Selected
+            // My Stuff header + selection summary (count + total size)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("My stuff", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                    Text("My Stuff", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                     Text(
-                        text = "${items.size}",
+                        text = "${filteredItems.size}",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = PrimaryBlue,
@@ -503,18 +585,14 @@ fun BubbleShareScreen(
                             color = PrimaryBlue,
                             modifier = Modifier.clickable {
                                 val batch = items.filter { it.id in selectedIds }
-                                if (batch.isNotEmpty()) {
-                                    val tid = "tr_${System.currentTimeMillis()}"
-                                    onCommitSend(tid, batch, "right")
-                                    toastText = "Sent to ${connectedPeerName ?: "device"}"
-                                }
+                                handleSendBatch("tr_${System.currentTimeMillis()}", batch, "right")
                             }
                         ) {
                             Text(
-                                text = "Send (${selectedIds.size})",
+                                text = "Send ${selectedIds.size} (${FileTransferViewModel.formatBytes(selectedTotalSize)})",
                                 color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
                                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
                             )
                         }
@@ -526,7 +604,7 @@ fun BubbleShareScreen(
                     ) {
                         Text(
                             text = if (multiSelect) "Done" else "Select",
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (multiSelect) PrimaryBlue else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
@@ -535,80 +613,125 @@ fun BubbleShareScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
-            // 3 Segmented Tabs: Photos | Files | Folders
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
-                modifier = Modifier.fillMaxWidth()
+            // Horizontal My Stuff Category Filter Chips (Images, Videos, Audio, Documents, Downloads, Other, Folders)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(modifier = Modifier.padding(4.dp)) {
-                    listOf(
-                        BubbleMediaCategory.PHOTOS to "Photos",
-                        BubbleMediaCategory.FILES to "Files",
-                        BubbleMediaCategory.FOLDERS to "Folders"
-                    ).forEach { (cat, label) ->
-                        val active = cat == activeCategory
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(CircleShape)
-                                .background(if (active) MaterialTheme.colorScheme.surface else Color.Transparent)
-                                .clickable { onSelectCategory(cat) }
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 12.5.sp,
-                                fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                MyStuffFilter.entries.forEach { filter ->
+                    val active = filter == activeFilter
+                    Surface(
+                        shape = CircleShape,
+                        color = if (active) PrimaryBlue else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f),
+                        modifier = Modifier.clickable {
+                            activeFilter = filter
+                            when (filter) {
+                                MyStuffFilter.IMAGES, MyStuffFilter.VIDEOS -> onSelectCategory(BubbleMediaCategory.PHOTOS)
+                                MyStuffFilter.FOLDERS -> onSelectCategory(BubbleMediaCategory.FOLDERS)
+                                MyStuffFilter.ALL -> {}
+                                else -> onSelectCategory(BubbleMediaCategory.FILES)
+                            }
                         }
+                    ) {
+                        Text(
+                            text = filter.label,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                            color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "Hold & drag any item to either edge. Release to send or pull back to cancel.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 11.5.sp
-            )
-            Spacer(modifier = Modifier.height(8.dp))
 
-            // Permission callout if Photos/Files need Media permission
-            if (!hasMediaPermission && activeCategory != BubbleMediaCategory.FOLDERS) {
+            // Compact Search Field
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search files...", fontSize = 12.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Media permission callout when needed
+            if (!hasMediaPermission && activeFilter != MyStuffFilter.FOLDERS) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = PrimaryBlue.copy(alpha = 0.08f),
                     border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.25f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 8.dp)
+                        .padding(bottom = 6.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Grant media access to auto-load recent Photos & Files.",
+                            text = "Allow media access to load Photos, Videos, Audio & Downloads.",
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.weight(1f)
                         )
                         TextButton(onClick = onRequestMediaPermission) {
-                            Text("Allow", fontWeight = FontWeight.Bold)
+                            Text("Allow", fontWeight = FontWeight.ExtraBold)
                         }
                     }
                 }
             }
 
-            // Responsive thumbnail grid (dimmed slightly when an item is lifted)
+            // Recent Transfers Mini-Strip (when available)
+            if (recentActivities.isNotEmpty() && searchQuery.isEmpty() && draggedItem == null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    recentActivities.take(4).forEach { act ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = if (act.direction == "send") "↑" else "↓",
+                                    color = if (act.direction == "send") PrimaryBlue else SecondaryEmerald,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 12.sp
+                                )
+                                Text(
+                                    text = act.fileName,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.width(105.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Responsive Media Grid (scroll-safe long-press drag)
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 104.dp),
+                columns = GridCells.Adaptive(minSize = 102.dp),
                 contentPadding = PaddingValues(bottom = 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -616,19 +739,18 @@ fun BubbleShareScreen(
                     .weight(1f)
                     .alpha(if (draggedItem != null) 0.55f else 1f)
             ) {
-                // Add tile
                 item(key = "add_tile") {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = PrimaryBlue.copy(alpha = 0.08f),
-                        border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.35f)),
+                        border = BorderStroke(1.2.dp, PrimaryBlue.copy(alpha = 0.38f)),
                         modifier = Modifier
-                            .aspectRatio(0.92f)
+                            .aspectRatio(0.9f)
                             .clickable {
-                                when (activeCategory) {
-                                    BubbleMediaCategory.PHOTOS -> onPickPhotos()
-                                    BubbleMediaCategory.FOLDERS -> onPickFolder()
-                                    BubbleMediaCategory.FILES -> onPickFiles()
+                                when (activeFilter) {
+                                    MyStuffFilter.IMAGES, MyStuffFilter.VIDEOS -> onPickPhotos()
+                                    MyStuffFilter.FOLDERS -> onPickFolder()
+                                    else -> onPickFiles()
                                 }
                             }
                     ) {
@@ -639,12 +761,12 @@ fun BubbleShareScreen(
                         ) {
                             Text("+", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = PrimaryBlue)
                             Text(
-                                text = when (activeCategory) {
-                                    BubbleMediaCategory.PHOTOS -> "Add Photos"
-                                    BubbleMediaCategory.FOLDERS -> "Pick Folder"
-                                    BubbleMediaCategory.FILES -> "Add Files"
+                                text = when (activeFilter) {
+                                    MyStuffFilter.IMAGES, MyStuffFilter.VIDEOS -> "Add Media"
+                                    MyStuffFilter.FOLDERS -> "Pick Folder"
+                                    else -> "Add Files"
                                 },
-                                fontSize = 11.5.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = PrimaryBlue,
                                 textAlign = TextAlign.Center
@@ -656,15 +778,17 @@ fun BubbleShareScreen(
                 if (filteredItems.isEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }, key = "empty_msg") {
                         Text(
-                            text = if (activeCategory == BubbleMediaCategory.FOLDERS) {
-                                "Tap 'Pick Folder' to browse files from any folder on your phone."
+                            text = if (activeFilter == MyStuffFilter.FOLDERS) {
+                                "Tap 'Pick Folder' to browse any folder recursively."
+                            } else if (searchQuery.isNotBlank()) {
+                                "No files match \"$searchQuery\"."
                             } else {
-                                "No items loaded yet. Tap Add above or grant media access."
+                                "No items found here yet. Tap Add above or grant media permission."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(vertical = 24.dp, horizontal = 12.dp)
+                            modifier = Modifier.padding(vertical = 22.dp, horizontal = 12.dp)
                         )
                     }
                 }
@@ -676,24 +800,27 @@ fun BubbleShareScreen(
 
                     BubbleMediaTile(
                         item = item,
-                        multiSelect = multiSelect,
+                        multiSelect = multiSelect || selectedIds.isNotEmpty(),
                         selected = isSelected,
                         onTap = {
-                            if (multiSelect) {
+                            if (multiSelect || selectedIds.isNotEmpty()) {
+                                onToggleItemSelection(item.id)
+                            } else {
+                                // Single tap toggles selection cleanly so tapping is always responsive!
                                 onToggleItemSelection(item.id)
                             }
                         },
                         modifier = Modifier
                             .onGloballyPositioned { coords ->
                                 val pos = coords.positionInRoot()
-                                tileOriginX = pos.x
-                                tileOriginY = pos.y
+                                tileOriginX = pos.x - rootOriginX
+                                tileOriginY = pos.y - rootOriginY
                             }
                             .pointerInputLongPressDrag(
                                 key = item.id,
                                 onDragStart = { localOffset ->
                                     val tid = "tr_${System.currentTimeMillis()}_${item.id.takeLast(4)}"
-                                    val batch = if (multiSelect && isSelected) {
+                                    val batch = if (isSelected && selectedIds.size > 1) {
                                         items.filter { it.id in selectedIds }
                                     } else {
                                         listOf(item)
@@ -740,8 +867,7 @@ fun BubbleShareScreen(
                                     activeTransferId = null
 
                                     if (tid != null && releaseEdge != null && batch.isNotEmpty()) {
-                                        onCommitSend(tid, batch, releaseEdge)
-                                        toastText = "Sent to ${connectedPeerName ?: "device"}"
+                                        handleSendBatch(tid, batch, releaseEdge)
                                     } else if (tid != null) {
                                         onEmitCancel(tid)
                                     }
@@ -760,22 +886,21 @@ fun BubbleShareScreen(
             }
         }
 
-        // Left & Right Glowing Cyan Edge Auras during LIFTED / EDGE_HOVER
+        // Left & Right Glowing Cyan Edge Auras during drag
         if (draggedItem != null) {
             EdgeAuraBar(
                 isLeft = true,
                 armed = currentEdge == "left",
-                peerLabel = connectedPeerName ?: "Device",
+                peerLabel = connectedPeerName ?: "Pair",
                 modifier = Modifier.align(Alignment.CenterStart)
             )
             EdgeAuraBar(
                 isLeft = false,
                 armed = currentEdge == "right",
-                peerLabel = connectedPeerName ?: "Device",
+                peerLabel = connectedPeerName ?: "Pair",
                 modifier = Modifier.align(Alignment.CenterEnd)
             )
 
-            // Circular glossy preview bubble following finger at 60fps
             val bubbleSize = 96.dp
             val halfPx = with(LocalDensity.current) { (bubbleSize / 2).toPx() }
             FloatingDragPreviewBubble(
@@ -793,10 +918,9 @@ fun BubbleShareScreen(
                     }
             )
 
-            // Bottom blue glass guide pill
             Surface(
                 shape = CircleShape,
-                color = PrimaryBlue.copy(alpha = 0.92f),
+                color = if (currentEdge != null) SecondaryEmerald else PrimaryBlue.copy(alpha = 0.94f),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
                 shadowElevation = 10.dp,
                 modifier = Modifier
@@ -804,7 +928,11 @@ fun BubbleShareScreen(
                     .padding(bottom = 26.dp)
             ) {
                 Text(
-                    text = if (currentEdge != null) "Release to send ($currentEdge)" else "Drag to either edge",
+                    text = if (currentEdge != null) {
+                        "Release to send to ${connectedPeerName ?: "paired device"}"
+                    } else {
+                        "Drag to left or right edge"
+                    },
                     color = Color.White,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.ExtraBold,
@@ -813,27 +941,27 @@ fun BubbleShareScreen(
             }
         }
 
-        // Light-glass Sent confirmation toast
+        // Honest toast feedback
         AnimatedVisibility(
             visible = toastText != null && draggedItem == null,
             enter = fadeIn() + slideInVertically { it / 2 },
             exit = fadeOut() + slideOutVertically { it / 2 },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 26.dp)
+                .padding(bottom = 24.dp)
         ) {
             Surface(
                 shape = CircleShape,
-                color = Color.White.copy(alpha = 0.92f),
-                border = BorderStroke(1.dp, Color.White),
+                color = Color(0xF00B1220),
+                border = BorderStroke(1.dp, Color(0x6638BDF8)),
                 shadowElevation = 10.dp
             ) {
                 Text(
                     text = toastText ?: "",
-                    color = Color(0xFF0F172A),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                    color = Color.White,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
                 )
             }
         }
@@ -901,7 +1029,7 @@ private fun BubbleMediaTile(
             if (selected) PrimaryBlue else MaterialTheme.colorScheme.outlineVariant
         ),
         modifier = modifier
-            .aspectRatio(0.92f)
+            .aspectRatio(0.9f)
             .clickable(onClick = onTap)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -911,7 +1039,7 @@ private fun BubbleMediaTile(
                         .fillMaxWidth()
                         .weight(1f)
                         .clip(RoundedCornerShape(11.dp))
-                        .background(PrimaryBlue.copy(alpha = 0.12f)),
+                        .background(PrimaryBlue.copy(alpha = 0.1f)),
                     contentAlignment = Alignment.Center
                 ) {
                     val bmp = thumb
@@ -927,6 +1055,7 @@ private fun BubbleMediaTile(
                             painter = painterResource(
                                 id = when {
                                     item.isVideo -> R.drawable.ic_videocam
+                                    item.filterTag == MyStuffFilter.AUDIO -> R.drawable.ic_music
                                     item.category == BubbleMediaCategory.FOLDERS -> R.drawable.ic_folder_open
                                     else -> R.drawable.ic_attach_file
                                 }
@@ -934,6 +1063,20 @@ private fun BubbleMediaTile(
                             contentDescription = null,
                             tint = PrimaryBlue,
                             modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    if (item.isVideo) {
+                        Text(
+                            text = "VIDEO",
+                            color = Color.White,
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(4.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xAA0B1220))
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
                         )
                     }
                 }
@@ -946,10 +1089,11 @@ private fun BubbleMediaTile(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = FileTransferViewModel.formatBytes(item.size),
-                    fontSize = 9.5.sp,
+                    text = "${FileTransferViewModel.formatBytes(item.size)} • ${item.filterTag.label}",
+                    fontSize = 9.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -957,7 +1101,7 @@ private fun BubbleMediaTile(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(10.dp)
+                        .padding(9.dp)
                         .size(22.dp)
                         .clip(CircleShape)
                         .background(if (selected) PrimaryBlue else Color(0x880F172A))
@@ -994,12 +1138,12 @@ private fun FloatingDragPreviewBubble(
                 .clip(CircleShape)
                 .background(
                     Brush.radialGradient(
-                        listOf(Color(0xD9FFFFFF), Color(0x6638BDF8), Color(0x662563EB))
+                        listOf(Color(0xE6FFFFFF), Color(0x8038BDF8), Color(0x992563EB))
                     )
                 )
                 .border(
                     width = if (armed) 3.dp else 1.5.dp,
-                    color = if (armed) Color(0xFF7DD3FC) else Color.White.copy(alpha = 0.85f),
+                    color = if (armed) SecondaryEmerald else Color.White.copy(alpha = 0.9f),
                     shape = CircleShape
                 )
                 .padding(6.dp)
@@ -1016,7 +1160,13 @@ private fun FloatingDragPreviewBubble(
                 )
             } else {
                 Icon(
-                    painter = painterResource(id = if (item.isVideo) R.drawable.ic_videocam else R.drawable.ic_attach_file),
+                    painter = painterResource(
+                        id = when {
+                            item.isVideo -> R.drawable.ic_videocam
+                            item.filterTag == MyStuffFilter.AUDIO -> R.drawable.ic_music
+                            else -> R.drawable.ic_attach_file
+                        }
+                    ),
                     contentDescription = null,
                     tint = Color.White,
                     modifier = Modifier.size(34.dp)
@@ -1048,33 +1198,33 @@ private fun EdgeAuraBar(
 ) {
     val brush = if (isLeft) {
         Brush.horizontalGradient(
-            listOf(Color(if (armed) 0xBB0EA5E9 else 0x660EA5E9), Color.Transparent)
+            listOf(Color(if (armed) 0xCC10B981 else 0x660EA5E9), Color.Transparent)
         )
     } else {
         Brush.horizontalGradient(
-            listOf(Color.Transparent, Color(if (armed) 0xBB0EA5E9 else 0x660EA5E9))
+            listOf(Color.Transparent, Color(if (armed) 0xCC10B981 else 0x660EA5E9))
         )
     }
     Box(
         modifier = modifier
             .fillMaxHeight()
-            .width(if (armed) 76.dp else 46.dp)
+            .width(if (armed) 78.dp else 44.dp)
             .background(brush),
         contentAlignment = Alignment.Center
     ) {
         if (armed) {
             Surface(
                 shape = CircleShape,
-                color = PrimaryBlue.copy(alpha = 0.9f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f))
+                color = Color(0xEB0B1220),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.6f))
             ) {
                 Text(
-                    text = "→\n$peerLabel".take(10),
+                    text = peerLabel.take(8),
                     color = Color.White,
                     fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
                 )
             }
         }
@@ -1082,21 +1232,29 @@ private fun EdgeAuraBar(
 }
 
 /**
- * Full-screen Receiver Overlay:
- * - Blue glass tint (rgba(15, 95, 220, 0.18)) + 60fps 3D glossy translucent soap bubbles
- * - Center Floating Preview Card (24dp radius, 1.5dp white border) + Preview / Receiving pill
- * - Top-Center Dynamic Island Pill on completion (Preview, Open, Share)
+ * Redesigned Full-Screen Receiver Overlay:
+ * - Translucent blue glass tint + 60fps 3D glossy soap bubbles.
+ * - Center Floating Preview Card + dark frosted status pill with live %, MB/s speed & ETA.
+ * - Top-Center Dynamic Island Pill with .statusBarsPadding() (never overlaps clock/notch!),
+ *   supporting Accept/Reject for incoming offers, Cancel during transfer, and Share/Preview/Open when done.
  */
 @Composable
 fun BubbleReceiverOverlay(
     overlayState: BubbleOverlayUiState,
     animationsEnabled: Boolean,
+    incomingOffer: IncomingBatchOffer? = null,
+    senderName: String? = null,
+    onAcceptOffer: () -> Unit = {},
+    onDeclineOffer: () -> Unit = {},
+    onCancelTransfer: () -> Unit = {},
     onDismiss: () -> Unit,
     onOpenFile: () -> Unit,
     onShareFile: () -> Unit
 ) {
     val showStage = overlayState.stage == BubbleStage.EDGE_HOVER || overlayState.stage == BubbleStage.TRANSFERRING
-    val showIsland = overlayState.stage == BubbleStage.TRANSFERRING || overlayState.stage == BubbleStage.COMPLETED
+    val showIsland = overlayState.stage == BubbleStage.TRANSFERRING ||
+        overlayState.stage == BubbleStage.COMPLETED ||
+        incomingOffer != null
 
     if (!showStage && !showIsland) return
 
@@ -1126,7 +1284,6 @@ fun BubbleReceiverOverlay(
     )
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Subtle blue tint + 3D glossy bubbles canvas
         AnimatedVisibility(visible = showStage, enter = fadeIn(tween(220)), exit = fadeOut(tween(300))) {
             Box(
                 modifier = Modifier
@@ -1143,7 +1300,7 @@ fun BubbleReceiverOverlay(
                             val r = triple.third
                             val yNorm = (triple.second - progressPhase * speed + 2f) % 1.25f
                             val cy = (yNorm - 0.12f) * h
-                            val cx = baseX + sin((progressPhase * 2 * PI + idx * 0.7).toDouble()).toFloat() * 22f
+                            val cx = baseX + sin(progressPhase * 2.0 * PI + idx * 0.7).toFloat() * 22f
                             val alpha = 0.28f
 
                             drawCircle(
@@ -1181,9 +1338,9 @@ fun BubbleReceiverOverlay(
             }
         }
 
-        // Center Floating Preview Card + dark frosted status pill
+        // Center Floating Preview Card
         AnimatedVisibility(
-            visible = showStage,
+            visible = showStage && incomingOffer == null,
             enter = fadeIn(tween(220)) + scaleIn(spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)),
             exit = fadeOut(tween(250)) + scaleOut(tween(250), targetScale = 0.82f),
             modifier = Modifier.align(Alignment.Center)
@@ -1224,13 +1381,17 @@ fun BubbleReceiverOverlay(
                     }
                 }
 
-                // Dark frosted status pill beneath center card
                 val pct = if (overlayState.totalBytes > 0L) {
                     ((overlayState.bytesTransferred * 100L) / overlayState.totalBytes).toInt().coerceIn(0, 100)
                 } else 0
+                val etaText = if (overlayState.speedBytesPerSec > 0L && overlayState.totalBytes > overlayState.bytesTransferred) {
+                    val sec = ((overlayState.totalBytes - overlayState.bytesTransferred) / overlayState.speedBytesPerSec).coerceAtLeast(1L)
+                    if (sec < 60L) " • ${sec}s left" else " • ${sec / 60L}m ${sec % 60L}s"
+                } else ""
+
                 Surface(
                     shape = CircleShape,
-                    color = Color(0xD90C121E),
+                    color = Color(0xE00C121E),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
                     shadowElevation = 10.dp
                 ) {
@@ -1263,11 +1424,11 @@ fun BubbleReceiverOverlay(
                                 progress = { pct / 100f },
                                 color = Color(0xFF22D3EE),
                                 trackColor = Color.White.copy(alpha = 0.16f),
-                                modifier = Modifier.width(180.dp).height(4.dp).clip(CircleShape)
+                                modifier = Modifier.width(190.dp).height(4.dp).clip(CircleShape)
                             )
                             val mbps = overlayState.speedBytesPerSec / (1024f * 1024f)
                             Text(
-                                text = "$pct% • ${String.format(java.util.Locale.US, "%.1f MB/s", mbps)}",
+                                text = "$pct% • ${String.format(Locale.US, "%.1f MB/s", mbps)}$etaText",
                                 color = Color(0xFF7DD3FC),
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold
@@ -1278,104 +1439,144 @@ fun BubbleReceiverOverlay(
             }
         }
 
-        // Top-Center Dynamic Island Liquid Glass Pill
+        // Top-Center Dynamic Island Liquid Glass Pill (safe below status bar/cutout!)
         AnimatedVisibility(
             visible = showIsland,
             enter = fadeIn() + slideInVertically { -it },
             exit = fadeOut() + slideOutVertically { -it },
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 12.dp, start = 14.dp, end = 14.dp)
+                .statusBarsPadding()
+                .padding(top = 10.dp, start = 14.dp, end = 14.dp)
         ) {
-            val done = overlayState.stage == BubbleStage.COMPLETED
+            val done = overlayState.stage == BubbleStage.COMPLETED && incomingOffer == null
             val pct = if (overlayState.totalBytes > 0L) {
                 ((overlayState.bytesTransferred * 100L) / overlayState.totalBytes).toInt().coerceIn(0, 100)
             } else if (done) 100 else 0
 
             Surface(
                 shape = RoundedCornerShape(22.dp),
-                color = Color(0xEB0C121E),
+                color = Color(0xF00B1220),
                 border = BorderStroke(
                     1.dp,
-                    if (done) SecondaryEmerald.copy(alpha = 0.65f) else Color(0xFF2DD4BF).copy(alpha = 0.4f)
+                    if (done) SecondaryEmerald.copy(alpha = 0.7f) else Color(0xFF38BDF8).copy(alpha = 0.5f)
                 ),
                 shadowElevation = 18.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(if (done) SecondaryEmerald else PrimaryBlue),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = if (done) "✓" else "$pct%",
-                                color = Color.White,
-                                fontSize = if (done) 16.sp else 10.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = overlayState.fileName.ifBlank { "Shared File" },
-                                color = Color.White,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val verified = if (overlayState.sha256Verified == true) " • SHA-256 OK" else ""
-                            Text(
-                                text = if (done) "Received • Just now$verified" else "${FileTransferViewModel.formatBytes(overlayState.bytesTransferred)} / ${FileTransferViewModel.formatBytes(overlayState.totalBytes)}",
-                                color = Color(0xFFCBD5E1),
-                                fontSize = 11.5.sp
-                            )
-                        }
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
-                            Text("×", color = Color.White, fontSize = 20.sp)
-                        }
-                    }
-
-                    if (!done) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        LinearProgressIndicator(
-                            progress = { pct / 100f },
-                            color = Color(0xFF2DD4BF),
-                            trackColor = Color.White.copy(alpha = 0.16f),
-                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape)
+                    if (incomingOffer != null) {
+                        Text(
+                            text = "Incoming from ${senderName ?: "Device"}",
+                            color = Color.White,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.ExtraBold
                         )
-                    } else {
+                        Text(
+                            text = "${incomingOffer.files.size} file${if (incomingOffer.files.size == 1) "" else "s"} • ${FileTransferViewModel.formatBytes(incomingOffer.totalSize)}",
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 11.5.sp
+                        )
                         Spacer(modifier = Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             OutlinedButton(
-                                onClick = onShareFile,
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                                onClick = onDeclineOffer,
+                                border = BorderStroke(1.dp, Color(0x66EF4444)),
                                 shape = CircleShape,
                                 modifier = Modifier.weight(1f).height(36.dp),
                                 contentPadding = PaddingValues(0.dp)
                             ) {
-                                Text("Share", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                            OutlinedButton(
-                                onClick = onOpenFile,
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-                                shape = CircleShape,
-                                modifier = Modifier.weight(1f).height(36.dp),
-                                contentPadding = PaddingValues(0.dp)
-                            ) {
-                                Text("Preview", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text("Reject", color = Color(0xFFFCA5A5), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                             Button(
-                                onClick = onOpenFile,
-                                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF0F172A)),
+                                onClick = onAcceptOffer,
+                                colors = ButtonDefaults.buttonColors(containerColor = SecondaryEmerald),
                                 shape = CircleShape,
-                                modifier = Modifier.weight(1f).height(36.dp),
+                                modifier = Modifier.weight(1.3f).height(36.dp),
                                 contentPadding = PaddingValues(0.dp)
                             ) {
-                                Text("Open", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("Accept & Save", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                            }
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(if (done) SecondaryEmerald else PrimaryBlue),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (done) "✓" else "$pct%",
+                                    color = Color.White,
+                                    fontSize = if (done) 16.sp else 10.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = overlayState.fileName.ifBlank { "Shared File" },
+                                    color = Color.White,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val verified = if (overlayState.sha256Verified == true) " • SHA-256 OK" else ""
+                                Text(
+                                    text = if (done) {
+                                        "Received • Just now$verified"
+                                    } else {
+                                        "${FileTransferViewModel.formatBytes(overlayState.bytesTransferred)} / ${FileTransferViewModel.formatBytes(overlayState.totalBytes)}"
+                                    },
+                                    color = Color(0xFFCBD5E1),
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                            IconButton(onClick = if (done) onDismiss else onCancelTransfer, modifier = Modifier.size(30.dp)) {
+                                Text("×", color = Color.White, fontSize = 20.sp)
+                            }
+                        }
+
+                        if (!done) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            LinearProgressIndicator(
+                                progress = { pct / 100f },
+                                color = Color(0xFF2DD4BF),
+                                trackColor = Color.White.copy(alpha = 0.16f),
+                                modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape)
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = onShareFile,
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                                    shape = CircleShape,
+                                    modifier = Modifier.weight(1f).height(36.dp),
+                                    contentPadding = PaddingValues(0.dp)
+                                ) {
+                                    Text("Share", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenFile,
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                                    shape = CircleShape,
+                                    modifier = Modifier.weight(1f).height(36.dp),
+                                    contentPadding = PaddingValues(0.dp)
+                                ) {
+                                    Text("Preview", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Button(
+                                    onClick = onOpenFile,
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF0F172A)),
+                                    shape = CircleShape,
+                                    modifier = Modifier.weight(1f).height(36.dp),
+                                    contentPadding = PaddingValues(0.dp)
+                                ) {
+                                    Text("Open", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                                }
                             }
                         }
                     }
@@ -1386,7 +1587,8 @@ fun BubbleReceiverOverlay(
 }
 
 /**
- * Draggable, edge-snapping in-app floating bubble (works even without SYSTEM_ALERT_WINDOW permission).
+ * Draggable, edge-snapping in-app floating bubble (works without SYSTEM_ALERT_WINDOW).
+ * Honors bubbleOpacity, bubbleSizeDp, snapSide, bubblePosYFraction, and animationsEnabled.
  */
 @Composable
 fun InAppFloatingBubble(
@@ -1409,16 +1611,23 @@ fun InAppFloatingBubble(
         var offsetX by remember(settings.snapSide, maxW) {
             mutableFloatStateOf(if (settings.snapSide == "left") 16f else maxW)
         }
-        var offsetY by remember { mutableFloatStateOf((maxH * 0.68f).coerceAtLeast(48f)) }
+        var offsetY by remember(settings.bubblePosYFraction, maxH) {
+            mutableFloatStateOf((maxH * settings.bubblePosYFraction).coerceIn(48f, maxH))
+        }
         val animatedX by animateFloatAsState(
             targetValue = offsetX,
-            animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+            animationSpec = if (settings.animationsEnabled) {
+                spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+            } else {
+                tween(0)
+            },
             label = "bubbleSnapX"
         )
 
         Box(
             modifier = Modifier
                 .offset { IntOffset(animatedX.roundToInt(), offsetY.roundToInt()) }
+                .alpha(settings.bubbleOpacity.coerceIn(0.65f, 1.0f))
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (expanded && offsetX > maxW / 2f) {
@@ -1427,12 +1636,13 @@ fun InAppFloatingBubble(
                 Surface(
                     shape = CircleShape,
                     color = PrimaryBlue,
-                    border = BorderStroke(2.dp, Color.White.copy(alpha = 0.85f)),
+                    border = BorderStroke(2.dp, Color.White.copy(alpha = 0.88f)),
                     shadowElevation = 10.dp,
                     modifier = Modifier
                         .size(bubbleDp)
                         .pointerInputDragSnap(
                             onDrag = { dx, dy ->
+                                expanded = false
                                 offsetX = (offsetX + dx).coerceIn(8f, maxW)
                                 offsetY = (offsetY + dy).coerceIn(48f, maxH)
                             },
@@ -1497,11 +1707,11 @@ private fun BubbleQuickMenu(
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xEB0F172A),
-        border = BorderStroke(1.dp, Color(0x5538BDF8)),
+        color = Color(0xF00B1220),
+        border = BorderStroke(1.dp, Color(0x6638BDF8)),
         shadowElevation = 12.dp
     ) {
-        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 text = peerName ?: "Bubble Share",
                 color = Color.White,
@@ -1534,7 +1744,7 @@ private fun BubbleQuickMenu(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(Color(0xFF334155))
+                        .background(Color(0xFF0F766E))
                         .clickable(onClick = onQuickReceive)
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 )
@@ -1599,30 +1809,58 @@ fun BubbleSettingsDialog(
                 ) {
                     Text("Snap Edge", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("left" to "Left", "right" to "Right").forEach { (k, label) ->
-                            Surface(
-                                shape = CircleShape,
-                                color = if (settings.snapSide == k) PrimaryBlue else MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.clickable { onUpdateSettings(settings.copy(snapSide = k)) }
-                            ) {
-                                Text(
-                                    label,
-                                    color = if (settings.snapSide == k) Color.White else MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
-                            }
+                        listOf("left" to "Left", "right" to "Right").forEach { (side, label) ->
+                            val active = settings.snapSide == side
+                            Text(
+                                text = label,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (active) PrimaryBlue else MaterialTheme.colorScheme.surfaceVariant)
+                                    .clickable { onUpdateSettings(settings.copy(snapSide = side)) }
+                                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
                         }
                     }
                 }
-                Text(
-                    text = "Default download folder: Downloads/FILE TRANSFER",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Bubble Size", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(48 to "S", 58 to "M", 68 to "L").forEach { (dpVal, label) ->
+                            val active = settings.bubbleSizeDp == dpVal
+                            Text(
+                                text = label,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (active) PrimaryBlue else MaterialTheme.colorScheme.surfaceVariant)
+                                    .clickable { onUpdateSettings(settings.copy(bubbleSizeDp = dpVal)) }
+                                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+                Column {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Transparency", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("${(settings.bubbleOpacity * 100).roundToInt()}%", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PrimaryBlue)
+                    }
+                    Slider(
+                        value = settings.bubbleOpacity,
+                        onValueChange = { onUpdateSettings(settings.copy(bubbleOpacity = it)) },
+                        valueRange = 0.65f..1.0f
+                    )
+                }
                 OutlinedButton(onClick = onManageDevices, modifier = Modifier.fillMaxWidth()) {
-                    Text("Manage Paired Devices")
+                    Text("Manage Paired & Nearby Devices")
                 }
             }
         },
@@ -1639,7 +1877,7 @@ private fun SettingSwitchRow(label: String, checked: Boolean, onCheckedChange: (
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Text(text = label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

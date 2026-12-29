@@ -333,6 +333,7 @@ class FileTransferViewModel(
                 }
 
                 override fun onPeerDisconnected() {
+                    bubbleWatchdogJob?.cancel()
                     stopLocalHosting()
                     releaseTransferLocks()
                     _uiState.update { state ->
@@ -356,10 +357,12 @@ class FileTransferViewModel(
                             isE2eeActive = false,
                             isDiscoveringLocal = false,
                             currentSpeedBytesPerSec = 0L,
+                            bubbleOverlayState = BubbleOverlayUiState(stage = BubbleStage.IDLE),
                             currentScreen = if (state.transfers.isNotEmpty()) state.currentScreen else AppDestination.HOME,
                             statusBannerMessage = "Peer disconnected"
                         )
                     }
+                    syncFloatingBubbleBus()
                     _events.tryEmit(UiEvent.ShowToastAndSnackbar("Connected device disconnected"))
                 }
 
@@ -561,6 +564,7 @@ class FileTransferViewModel(
                 }
 
                 override fun onFileFailed(fileId: String, direction: String, error: String) {
+                    bubbleWatchdogJob?.cancel()
                     _uiState.update { state ->
                         val updated = state.transfers.map { item ->
                             if (item.id == fileId) {
@@ -574,12 +578,17 @@ class FileTransferViewModel(
                         }
                         state.copy(
                             transfers = updated,
-                            currentSpeedBytesPerSec = if (hasRemaining) state.currentSpeedBytesPerSec else 0L
+                            currentSpeedBytesPerSec = if (hasRemaining) state.currentSpeedBytesPerSec else 0L,
+                            bubbleOverlayState = if (direction == "receive" && !hasRemaining) {
+                                BubbleOverlayUiState(stage = BubbleStage.IDLE, errorReason = error)
+                            } else state.bubbleOverlayState
                         )
                     }
+                    syncFloatingBubbleBus()
                 }
 
                 override fun onFileCancelled(fileId: String, direction: String) {
+                    bubbleWatchdogJob?.cancel()
                     var cancelledName: String? = null
                     _uiState.update { state ->
                         val updated = state.transfers.map { item ->
@@ -598,9 +607,13 @@ class FileTransferViewModel(
                         }
                         state.copy(
                             transfers = updated,
-                            currentSpeedBytesPerSec = if (hasRemaining) state.currentSpeedBytesPerSec else 0L
+                            currentSpeedBytesPerSec = if (hasRemaining) state.currentSpeedBytesPerSec else 0L,
+                            bubbleOverlayState = if (!hasRemaining && state.bubbleOverlayState.stage == BubbleStage.TRANSFERRING) {
+                                BubbleOverlayUiState(stage = BubbleStage.IDLE)
+                            } else state.bubbleOverlayState
                         )
                     }
+                    syncFloatingBubbleBus()
                     cancelledName?.let {
                         _events.tryEmit(UiEvent.ShowToastAndSnackbar("Cancelled: $it"))
                     }
@@ -608,6 +621,19 @@ class FileTransferViewModel(
             }
         )
         relayClient?.bubbleAutoReceivePaired = loadedBubbleSettings.autoReceivePaired
+
+        // Keep ViewModel synced when user taps "Hide" on the system floating bubble
+        scope.launch {
+            var lastHandled = 0L
+            FloatingBubbleStateBus.overlayHiddenEvents.collect { ts ->
+                if (ts > lastHandled) {
+                    lastHandled = ts
+                    _uiState.update { s ->
+                        s.copy(bubbleSettings = s.bubbleSettings.copy(systemOverlayEnabled = false))
+                    }
+                }
+            }
+        }
     }
 
     fun navigateTo(destination: AppDestination) {
@@ -2132,6 +2158,10 @@ class FileTransferViewModel(
                 peerName = s.connectedPeerName,
                 isTransferring = active != null,
                 progressPct = pct,
+                speedBytesPerSec = if (active != null) s.currentSpeedBytesPerSec else 0L,
+                activeCount = s.activeTransferCount,
+                recentCount = s.recentActivities.size,
+                activeFileName = active?.name ?: "",
                 statusLine = when {
                     active != null -> "${active.name} • $pct%"
                     s.connectedPeerName != null -> "Connected • Ready to share"
@@ -2330,6 +2360,8 @@ class FileTransferViewModel(
         _uiState.update { it.copy(bubbleSettings = settings) }
         if (!settings.enabled || !settings.systemOverlayEnabled) {
             FloatingBubbleService.stop(app)
+        } else if (settings.systemOverlayEnabled && canDrawOverlaysCompat(app)) {
+            FloatingBubbleService.start(app)
         }
         syncFloatingBubbleBus()
     }

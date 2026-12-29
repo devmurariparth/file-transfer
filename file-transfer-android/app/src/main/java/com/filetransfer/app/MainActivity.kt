@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
     private val deepLinkUriFlow = MutableStateFlow<Uri?>(null)
     private val sharedUrisFlow = MutableStateFlow<List<Uri>>(emptyList())
     private val openBubbleFlow = MutableStateFlow(false)
+    private val openReceiveFlow = MutableStateFlow(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -116,6 +117,14 @@ class MainActivity : ComponentActivity() {
                             if (shouldOpen) {
                                 transferViewModel.onOpenBubbleShareScreen()
                                 openBubbleFlow.value = false
+                            }
+                        }
+                    }
+                    launch {
+                        openReceiveFlow.collect { shouldOpen ->
+                            if (shouldOpen) {
+                                transferViewModel.onOpenQuickConnect(0)
+                                openReceiveFlow.value = false
                             }
                         }
                     }
@@ -633,6 +642,10 @@ class MainActivity : ComponentActivity() {
         if (incoming.getBooleanExtra(FloatingBubbleService.OPEN_BUBBLE_EXTRA, false)) {
             openBubbleFlow.value = true
             incoming.removeExtra(FloatingBubbleService.OPEN_BUBBLE_EXTRA)
+        }
+        if (incoming.getBooleanExtra(FloatingBubbleService.OPEN_RECEIVE_EXTRA, false)) {
+            openReceiveFlow.value = true
+            incoming.removeExtra(FloatingBubbleService.OPEN_RECEIVE_EXTRA)
         }
 
         when (incoming.action) {

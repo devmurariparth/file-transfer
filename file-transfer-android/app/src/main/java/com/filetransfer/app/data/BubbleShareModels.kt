@@ -22,6 +22,17 @@ enum class BubbleMediaCategory {
     FOLDERS
 }
 
+enum class MyStuffFilter(val label: String) {
+    ALL("All"),
+    IMAGES("Images"),
+    VIDEOS("Videos"),
+    AUDIO("Audio"),
+    DOCUMENTS("Documents"),
+    DOWNLOADS("Downloads"),
+    OTHER("Other"),
+    FOLDERS("Folders")
+}
+
 data class BubbleMediaItem(
     val id: String,
     val uri: Uri,
@@ -29,15 +40,18 @@ data class BubbleMediaItem(
     val size: Long,
     val mimeType: String,
     val category: BubbleMediaCategory,
-    val isVideo: Boolean = false
+    val isVideo: Boolean = false,
+    val filterTag: MyStuffFilter = if (isVideo) MyStuffFilter.VIDEOS else if (category == BubbleMediaCategory.FOLDERS) MyStuffFilter.FOLDERS else if (mimeType.startsWith("image/")) MyStuffFilter.IMAGES else MyStuffFilter.OTHER
 )
 
 data class BubbleSettings(
     val enabled: Boolean = true,
     val showInAppBubble: Boolean = true,
     val systemOverlayEnabled: Boolean = false,
-    val snapSide: String = "right", // "left" | "right"
-    val bubbleSizeDp: Int = 58,     // 48 | 58 | 68
+    val snapSide: String = "right",      // "left" | "right"
+    val bubbleSizeDp: Int = 58,          // 48 | 58 | 68
+    val bubbleOpacity: Float = 0.96f,    // 0.65f..1.0f
+    val bubblePosYFraction: Float = 0.42f, // 0.08f..0.84f
     val animationsEnabled: Boolean = true,
     val autoReceivePaired: Boolean = false,
     val notificationsEnabled: Boolean = true
@@ -149,18 +163,26 @@ object BubbleSettingsStore {
     private const val KEY_SYS_OVERLAY = "system_overlay"
     private const val KEY_SNAP_SIDE = "snap_side"
     private const val KEY_SIZE = "bubble_size_dp"
+    private const val KEY_OPACITY = "bubble_opacity"
+    private const val KEY_POS_Y = "bubble_pos_y"
     private const val KEY_ANIM = "animations"
     private const val KEY_AUTO_RECV = "auto_receive_paired"
     private const val KEY_NOTIF = "notifications"
 
     fun load(context: Context): BubbleSettings {
-        val prefs = try { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) } catch (_: Throwable) { return BubbleSettings() }
+        val prefs = try {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        } catch (_: Throwable) {
+            return BubbleSettings()
+        }
         return BubbleSettings(
             enabled = prefs.getBoolean(KEY_ENABLED, true),
             showInAppBubble = prefs.getBoolean(KEY_SHOW_IN_APP, true),
             systemOverlayEnabled = prefs.getBoolean(KEY_SYS_OVERLAY, false),
             snapSide = prefs.getString(KEY_SNAP_SIDE, "right")?.takeIf { it == "left" || it == "right" } ?: "right",
             bubbleSizeDp = prefs.getInt(KEY_SIZE, 58).coerceIn(48, 68),
+            bubbleOpacity = prefs.getFloat(KEY_OPACITY, 0.96f).coerceIn(0.65f, 1.0f),
+            bubblePosYFraction = prefs.getFloat(KEY_POS_Y, 0.42f).coerceIn(0.08f, 0.84f),
             animationsEnabled = prefs.getBoolean(KEY_ANIM, true),
             autoReceivePaired = prefs.getBoolean(KEY_AUTO_RECV, false),
             notificationsEnabled = prefs.getBoolean(KEY_NOTIF, true)
@@ -175,6 +197,8 @@ object BubbleSettingsStore {
                 .putBoolean(KEY_SYS_OVERLAY, settings.systemOverlayEnabled)
                 .putString(KEY_SNAP_SIDE, settings.snapSide)
                 .putInt(KEY_SIZE, settings.bubbleSizeDp.coerceIn(48, 68))
+                .putFloat(KEY_OPACITY, settings.bubbleOpacity.coerceIn(0.65f, 1.0f))
+                .putFloat(KEY_POS_Y, settings.bubblePosYFraction.coerceIn(0.08f, 0.84f))
                 .putBoolean(KEY_ANIM, settings.animationsEnabled)
                 .putBoolean(KEY_AUTO_RECV, settings.autoReceivePaired)
                 .putBoolean(KEY_NOTIF, settings.notificationsEnabled)
@@ -189,6 +213,10 @@ data class FloatingBubbleSnapshot(
     val peerName: String? = null,
     val isTransferring: Boolean = false,
     val progressPct: Int = 0,
+    val speedBytesPerSec: Long = 0L,
+    val activeCount: Int = 0,
+    val recentCount: Int = 0,
+    val activeFileName: String = "",
     val statusLine: String = "Ready to share"
 )
 
@@ -196,7 +224,14 @@ object FloatingBubbleStateBus {
     private val _snapshot = MutableStateFlow(FloatingBubbleSnapshot())
     val snapshot: StateFlow<FloatingBubbleSnapshot> = _snapshot.asStateFlow()
 
+    private val _overlayHiddenEvents = MutableStateFlow(0L)
+    val overlayHiddenEvents: StateFlow<Long> = _overlayHiddenEvents.asStateFlow()
+
     fun update(snapshot: FloatingBubbleSnapshot) {
         _snapshot.value = snapshot
+    }
+
+    fun notifyOverlayHiddenByUser() {
+        _overlayHiddenEvents.value = System.currentTimeMillis()
     }
 }
