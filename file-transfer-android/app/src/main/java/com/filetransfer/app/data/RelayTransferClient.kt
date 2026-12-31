@@ -295,6 +295,9 @@ class RelayTransferClient(
 
     @Volatile
     var bubbleAutoReceivePaired: Boolean = false
+    var receivePolicy: ReceivePolicy = ReceivePolicy.ASK_EVERY_TIME
+    var trustedPeerNames: Set<String> = emptySet()
+    var peerNameProvider: () -> String? = { null }
 
     private val seenBubbleEventIds = ConcurrentHashMap.newKeySet<String>()
     private val pendingBubbleBatches = ConcurrentHashMap.newKeySet<String>()
@@ -1603,12 +1606,45 @@ class RelayTransferClient(
                     )
                 }
                 val offer = IncomingBatchOffer(batchId, files, total)
-                pendingOffers[batchId] = offer
-                if (isBubble && bubbleAutoReceivePaired && currentRoomCode != null) {
-                    // Only auto-accept Bubble Share batches when user explicitly opted in via Settings
-                    acceptOffer(batchId)
-                } else {
-                    listener.onIncomingOffer(offer)
+                val senderName = peerNameProvider()?.trim().orEmpty()
+                val senderTrusted = senderName.isNotEmpty() && trustedPeerNames.any { it.equals(senderName, ignoreCase = true) }
+
+                when (receivePolicy) {
+                    ReceivePolicy.OFF -> {
+                        files.forEach { f ->
+                            sendPeerControl(transport, JSONObject().apply {
+                                put("type", "FILE_DECLINED")
+                                put("fileId", f.id)
+                            })
+                        }
+                        listener.onRoomError("Incoming transfer blocked (Receiving is turned off in Settings).")
+                    }
+                    ReceivePolicy.PAIRED_ONLY -> {
+                        if (!senderTrusted) {
+                            files.forEach { f ->
+                                sendPeerControl(transport, JSONObject().apply {
+                                    put("type", "FILE_DECLINED")
+                                    put("fileId", f.id)
+                                })
+                            }
+                            listener.onRoomError("Blocked transfer from untrusted device '${senderName.ifEmpty { "Unknown" }}' (Paired devices only).")
+                        } else {
+                            pendingOffers[batchId] = offer
+                            if (isBubble && bubbleAutoReceivePaired && currentRoomCode != null) {
+                                acceptOffer(batchId)
+                            } else {
+                                listener.onIncomingOffer(offer)
+                            }
+                        }
+                    }
+                    ReceivePolicy.ASK_EVERY_TIME, ReceivePolicy.LOCAL_NETWORK -> {
+                        pendingOffers[batchId] = offer
+                        if (isBubble && senderTrusted && bubbleAutoReceivePaired && currentRoomCode != null) {
+                            acceptOffer(batchId)
+                        } else {
+                            listener.onIncomingOffer(offer)
+                        }
+                    }
                 }
             }
             "BATCH_ACCEPTED" -> {

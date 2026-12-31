@@ -33,6 +33,19 @@ enum class MyStuffFilter(val label: String) {
     FOLDERS("Folders")
 }
 
+enum class ReceivePolicy(val label: String, val summary: String) {
+    ASK_EVERY_TIME("Ask every time", "Always show Accept/Reject before receiving files."),
+    PAIRED_ONLY("Paired devices only", "Only accept offers from remembered trusted devices."),
+    LOCAL_NETWORK("Local network", "Allow incoming requests from devices on this Wi-Fi/hotspot."),
+    OFF("Receiving off", "Reject all incoming transfer requests automatically.");
+
+    companion object {
+        fun fromName(raw: String?): ReceivePolicy {
+            return entries.firstOrNull { it.name == raw } ?: ASK_EVERY_TIME
+        }
+    }
+}
+
 data class BubbleMediaItem(
     val id: String,
     val uri: Uri,
@@ -46,7 +59,7 @@ data class BubbleMediaItem(
 
 data class BubbleSettings(
     val enabled: Boolean = true,
-    val showInAppBubble: Boolean = true,
+    val showInAppBubble: Boolean = false, // Removed unwanted always-on Fly Mini Share corner shortcut
     val systemOverlayEnabled: Boolean = false,
     val snapSide: String = "right",      // "left" | "right"
     val bubbleSizeDp: Int = 64,          // 56 | 64 | 74
@@ -54,6 +67,9 @@ data class BubbleSettings(
     val bubblePosYFraction: Float = 0.42f, // 0.08f..0.84f
     val animationsEnabled: Boolean = true,
     val autoReceivePaired: Boolean = false,
+    val receivePolicy: ReceivePolicy = ReceivePolicy.ASK_EVERY_TIME,
+    val backgroundReceiving: Boolean = false,
+    val trustedPeerNames: Set<String> = emptySet(),
     val notificationsEnabled: Boolean = true
 )
 
@@ -167,6 +183,9 @@ object BubbleSettingsStore {
     private const val KEY_POS_Y = "bubble_pos_y"
     private const val KEY_ANIM = "animations"
     private const val KEY_AUTO_RECV = "auto_receive_paired"
+    private const val KEY_RECEIVE_POLICY = "receive_policy"
+    private const val KEY_BG_RECEIVE = "background_receiving"
+    private const val KEY_TRUSTED_PEERS = "trusted_peer_names"
     private const val KEY_NOTIF = "notifications"
 
     fun load(context: Context): BubbleSettings {
@@ -177,7 +196,7 @@ object BubbleSettingsStore {
         }
         return BubbleSettings(
             enabled = prefs.getBoolean(KEY_ENABLED, true),
-            showInAppBubble = prefs.getBoolean(KEY_SHOW_IN_APP, true),
+            showInAppBubble = false,
             systemOverlayEnabled = prefs.getBoolean(KEY_SYS_OVERLAY, false),
             snapSide = prefs.getString(KEY_SNAP_SIDE, "right")?.takeIf { it == "left" || it == "right" } ?: "right",
             bubbleSizeDp = prefs.getInt(KEY_SIZE, 64).coerceIn(56, 74),
@@ -185,6 +204,9 @@ object BubbleSettingsStore {
             bubblePosYFraction = prefs.getFloat(KEY_POS_Y, 0.42f).coerceIn(0.08f, 0.84f),
             animationsEnabled = prefs.getBoolean(KEY_ANIM, true),
             autoReceivePaired = prefs.getBoolean(KEY_AUTO_RECV, false),
+            receivePolicy = ReceivePolicy.fromName(prefs.getString(KEY_RECEIVE_POLICY, null)),
+            backgroundReceiving = prefs.getBoolean(KEY_BG_RECEIVE, false),
+            trustedPeerNames = prefs.getStringSet(KEY_TRUSTED_PEERS, emptySet())?.toSet() ?: emptySet(),
             notificationsEnabled = prefs.getBoolean(KEY_NOTIF, true)
         )
     }
@@ -193,7 +215,7 @@ object BubbleSettingsStore {
         try {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putBoolean(KEY_ENABLED, settings.enabled)
-                .putBoolean(KEY_SHOW_IN_APP, settings.showInAppBubble)
+                .putBoolean(KEY_SHOW_IN_APP, false)
                 .putBoolean(KEY_SYS_OVERLAY, settings.systemOverlayEnabled)
                 .putString(KEY_SNAP_SIDE, settings.snapSide)
                 .putInt(KEY_SIZE, settings.bubbleSizeDp.coerceIn(56, 74))
@@ -201,6 +223,9 @@ object BubbleSettingsStore {
                 .putFloat(KEY_POS_Y, settings.bubblePosYFraction.coerceIn(0.08f, 0.84f))
                 .putBoolean(KEY_ANIM, settings.animationsEnabled)
                 .putBoolean(KEY_AUTO_RECV, settings.autoReceivePaired)
+                .putString(KEY_RECEIVE_POLICY, settings.receivePolicy.name)
+                .putBoolean(KEY_BG_RECEIVE, settings.backgroundReceiving)
+                .putStringSet(KEY_TRUSTED_PEERS, settings.trustedPeerNames)
                 .putBoolean(KEY_NOTIF, settings.notificationsEnabled)
                 .apply()
         } catch (_: Throwable) {

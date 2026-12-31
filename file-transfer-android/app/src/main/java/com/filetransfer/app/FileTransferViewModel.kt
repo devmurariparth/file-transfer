@@ -621,6 +621,9 @@ class FileTransferViewModel(
             }
         )
         relayClient?.bubbleAutoReceivePaired = loadedBubbleSettings.autoReceivePaired
+        relayClient?.receivePolicy = loadedBubbleSettings.receivePolicy
+        relayClient?.trustedPeerNames = loadedBubbleSettings.trustedPeerNames
+        relayClient?.peerNameProvider = { _uiState.value.connectedPeerName }
 
         // Keep ViewModel synced when user taps "Hide" on the system floating bubble
         scope.launch {
@@ -1487,15 +1490,23 @@ class FileTransferViewModel(
 
     fun onQrScanned(parsed: ParsedQrPayload) {
         onCloseQuickConnect()
+        val cleanCode = parsed.code.filter { it.isDigit() }
+        if (cleanCode.length != 6) {
+            _events.tryEmit(UiEvent.ShowToastAndSnackbar("Invalid QR pairing code."))
+            return
+        }
         parsed.serverlessRtcPayload?.let { rtcToken ->
             onSubmitServerlessSignalText(rtcToken)
             return
         }
-        onConnectionCodeChanged(parsed.code)
-        val targetEndpoint = parsed.directEndpoint
-            ?: parsed.serverUrl?.takeIf { it.isNotBlank() }
-        if (!targetEndpoint.isNullOrBlank()) {
-            connectDirectlyWithEndpoint(parsed.code, targetEndpoint)
+        onConnectionCodeChanged(cleanCode)
+        val rawEndpoint = parsed.directEndpoint ?: parsed.serverUrl?.takeIf { it.isNotBlank() }
+        if (!rawEndpoint.isNullOrBlank()) {
+            if (!com.filetransfer.app.data.QrCodeHelper.isValidEndpointUrl(rawEndpoint)) {
+                _events.tryEmit(UiEvent.ShowToastAndSnackbar("Blocked unsafe QR address. Enter pairing code manually."))
+                return
+            }
+            connectDirectlyWithEndpoint(cleanCode, rawEndpoint)
         } else {
             onReceiveClicked()
         }
@@ -2124,7 +2135,9 @@ class FileTransferViewModel(
         try {
             if (wifiLock?.isHeld == true) wifiLock?.release()
         } catch (_: Exception) {}
-        appContext?.let { com.filetransfer.app.service.TransferKeepAliveService.stop(it) }
+        if (!_uiState.value.bubbleSettings.backgroundReceiving) {
+            appContext?.let { com.filetransfer.app.service.TransferKeepAliveService.stop(it) }
+        }
     }
 
     private fun stopLocalHosting(preserveJoinedHotspot: Boolean = false) {
@@ -2357,11 +2370,22 @@ class FileTransferViewModel(
         val app = appContext ?: return
         BubbleSettingsStore.save(app, settings)
         relayClient?.bubbleAutoReceivePaired = settings.autoReceivePaired
+        relayClient?.receivePolicy = settings.receivePolicy
+        relayClient?.trustedPeerNames = settings.trustedPeerNames
         _uiState.update { it.copy(bubbleSettings = settings) }
         if (!settings.enabled || !settings.systemOverlayEnabled) {
             FloatingBubbleService.stop(app)
         } else if (settings.systemOverlayEnabled && canDrawOverlaysCompat(app)) {
             FloatingBubbleService.start(app)
+        }
+        if (settings.backgroundReceiving) {
+            com.filetransfer.app.service.TransferKeepAliveService.startOrUpdate(
+                app,
+                "FILE TRANSFER Ready",
+                "Background receiving enabled (${settings.receivePolicy.label})"
+            )
+        } else if (_uiState.value.activeTransferCount == 0 && _uiState.value.connectedPeerName == null) {
+            com.filetransfer.app.service.TransferKeepAliveService.stop(app)
         }
         syncFloatingBubbleBus()
     }
@@ -2474,7 +2498,7 @@ class FileTransferViewModel(
     }
 
     companion object {
-        const val DEFAULT_REMOTE_SIGNALING_URL = BuildConfig.DEFAULT_SIGNALING_URL
+        const val DEFAULT_REMOTE_SIGNALING_URL = "https://file-transfer-webrtc.devmurariparth410.workers.dev"
         private const val PREFS_NAME = "file_transfer_prefs"
         private const val KEY_SERVER_URL = "server_url"
         private const val KEY_USER_CLEARED_SERVER = "user_cleared_server"

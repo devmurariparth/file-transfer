@@ -100,7 +100,6 @@ import com.filetransfer.app.ui.components.AnimatedAvatarLogo
 import com.filetransfer.app.ui.components.BubbleReceiverOverlay
 import com.filetransfer.app.ui.components.BubbleShareScreen
 import com.filetransfer.app.ui.components.ConnectionCodeInput
-import com.filetransfer.app.ui.components.InAppFloatingBubble
 import com.filetransfer.app.ui.components.InstalledAppsDialog
 import com.filetransfer.app.ui.components.ManageStorageView
 import com.filetransfer.app.ui.components.OpaqueModalContainer
@@ -336,6 +335,10 @@ fun FileTransferScreen(
                     AppDestination.BUBBLE_SHARE -> {
                         BubbleShareScreen(
                             connectedPeerName = uiState.connectedPeerName,
+                            e2eeSafetyCode = uiState.e2eeSafetyCode,
+                            isCurrentPeerTrusted = uiState.connectedPeerName?.let { peer ->
+                                uiState.bubbleSettings.trustedPeerNames.any { it.equals(peer, ignoreCase = true) }
+                            } ?: false,
                             hasMediaPermission = uiState.mediaBreakdown.hasMediaPermission,
                             settings = uiState.bubbleSettings,
                             activeCategory = uiState.bubbleCategory,
@@ -346,11 +349,25 @@ fun FileTransferScreen(
                             recentActivities = uiState.recentActivities,
                             onBack = { onNavigate(AppDestination.HOME) },
                             onOpenPairDevices = { onOpenQuickConnect(0) },
+                            onDisconnectPeer = onResetSessionClicked,
+                            onToggleTrustCurrentPeer = {
+                                val peer = uiState.connectedPeerName ?: return@BubbleShareScreen
+                                val nextTrusted = uiState.bubbleSettings.trustedPeerNames.toMutableSet()
+                                val existing = nextTrusted.firstOrNull { it.equals(peer, ignoreCase = true) }
+                                if (existing != null) nextTrusted.remove(existing) else nextTrusted.add(peer)
+                                onBubbleUpdateSettings(uiState.bubbleSettings.copy(trustedPeerNames = nextTrusted))
+                            },
                             onRefreshMedia = onBubbleRefreshMedia,
                             onRequestMediaPermission = onRequestMediaPermission,
                             onSelectCategory = onBubbleSelectCategory,
                             onToggleMultiSelect = onBubbleToggleMultiSelect,
                             onToggleItemSelection = onBubbleToggleItemSelection,
+                            onSelectAllVisible = { ids ->
+                                ids.forEach { id -> if (id !in uiState.bubbleSelectedIds) onBubbleToggleItemSelection(id) }
+                            },
+                            onClearSelection = {
+                                uiState.bubbleSelectedIds.toList().forEach { onBubbleToggleItemSelection(it) }
+                            },
                             onPickPhotos = onPickPhotosToSend,
                             onPickFiles = onPickFilesToSend,
                             onPickFolder = onBubblePickFolder,
@@ -368,19 +385,7 @@ fun FileTransferScreen(
             }
         }
 
-        // In-app draggable edge-snapping floating bubble (works even without overlay permission)
-        if (!uiState.isAppLocked && uiState.currentScreen != AppDestination.BUBBLE_SHARE) {
-            InAppFloatingBubble(
-                connectedPeerName = uiState.connectedPeerName,
-                activeTransferCount = uiState.activeTransferCount,
-                settings = uiState.bubbleSettings,
-                onOpenBubbleShare = onOpenBubbleShare,
-                onQuickReceive = { onOpenQuickConnect(0) },
-                onHide = {
-                    onBubbleUpdateSettings(uiState.bubbleSettings.copy(showInAppBubble = false))
-                }
-            )
-        }
+        // Unwanted always-on Fly Mini Share corner bubble removed; Bubble Share opens cleanly via top bar or system overlay opt-in.
 
         // Full-screen Bubble Share receiver overlay (blue tint, 3D glossy bubbles, Center Preview Card, Top-Center Pill w/ Accept/Reject)
         if (!uiState.isAppLocked) {

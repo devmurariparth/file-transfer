@@ -12,9 +12,17 @@ import android.hardware.camera2.CaptureRequest
 import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.view.Surface as AndroidSurface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -125,6 +133,9 @@ fun QuickConnectDialog(
     var directCode by remember { mutableStateOf("") }
     var directIpPort by remember { mutableStateOf("") }
     var scanError by remember { mutableStateOf<String?>(null) }
+    var scannerRetryKey by remember { mutableIntStateOf(0) }
+    var isDecodingGallery by remember { mutableStateOf(false) }
+    val uiScope = rememberCoroutineScope()
 
     LaunchedEffect(initialTab) {
         activeTab = initialTab.coerceIn(0, 2)
@@ -154,13 +165,20 @@ fun QuickConnectDialog(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            val raw = QrCodeHelper.decodeFromImageUri(context, uri)
-            val parsed = raw?.let { QrCodeHelper.parsePayload(it) }
-            if (parsed != null) {
-                scanError = null
-                onQrScanned(parsed)
-            } else {
-                scanError = "No valid FILE TRANSFER QR code found in that image."
+            isDecodingGallery = true
+            scanError = null
+            uiScope.launch {
+                val raw = withContext(Dispatchers.IO) {
+                    QrCodeHelper.decodeFromImageUri(context, uri)
+                }
+                isDecodingGallery = false
+                val parsed = raw?.let { QrCodeHelper.parsePayload(it) }
+                if (parsed != null) {
+                    scanError = null
+                    onQrScanned(parsed)
+                } else {
+                    scanError = "Invalid or unreadable QR image. Try another screenshot or enter the 6-digit code manually."
+                }
             }
         }
     }
@@ -476,11 +494,14 @@ fun QuickConnectDialog(
                         ) {
                             if (hasCameraPerm) {
                                 Camera2QrScannerPreview(
+                                    retryKey = scannerRetryKey,
                                     onDecoded = { rawText ->
                                         val parsed = QrCodeHelper.parsePayload(rawText)
                                         if (parsed != null) {
                                             scanError = null
                                             onQrScanned(parsed)
+                                        } else {
+                                            scanError = "Unrecognized QR code. Scan a FILE TRANSFER pairing QR or enter the 6-digit code."
                                         }
                                     },
                                     onCameraError = { err -> scanError = err }
@@ -491,7 +512,7 @@ fun QuickConnectDialog(
                                     color = MaterialTheme.colorScheme.surfaceVariant,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(300.dp)
+                                        .height(280.dp)
                                 ) {
                                     Column(
                                         modifier = Modifier.padding(18.dp),
@@ -512,11 +533,39 @@ fun QuickConnectDialog(
                             }
 
                             if (scanError != null) {
-                                Text(
-                                    text = scanError.orEmpty(),
-                                    color = MaterialTheme.colorScheme.error,
-                                    style = MaterialTheme.typography.labelMedium
-                                )
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = scanError.orEmpty(),
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(
+                                                onClick = {
+                                                    scanError = null
+                                                    scannerRetryKey += 1
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                                            ) {
+                                                Text("Retry Scan", fontSize = 12.sp)
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    scanError = null
+                                                    activeTab = 0
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                                            ) {
+                                                Text("Manual Code / IP", fontSize = 12.sp)
+                                            }
+                                        }
+                                    }
+                                }
                             }
 
                             OutlinedButton(
@@ -525,10 +574,11 @@ fun QuickConnectDialog(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
                                 },
+                                enabled = !isDecodingGallery,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Or Scan QR from Screenshot / Gallery Image")
+                                Text(if (isDecodingGallery) "Reading QR image..." else "Scan QR from Screenshot / Gallery")
                             }
                         }
                     }
@@ -547,14 +597,29 @@ fun QuickConnectDialog(
     }
 }
 
+/**
+ * Crash-proof Camera2 QR Scanner:
+ * - All callbacks dispatched strictly onto Main Looper (prevents Compose/Dialog crash races).
+ * - Single lock guarding open, capture session, ImageReader & teardown (prevents double-open & SIGSEGV).
+ * - Picks an actually supported YUV_420_888 resolution from StreamConfigurationMap.
+ * - Releases camera on ON_PAUSE and reopens cleanly on ON_RESUME.
+ * - Passes real pixelStride + rowStride to QrCodeHelper.decodeFromYuvPlane().
+ * - Includes low-light Torch toggle and safe single-shot decode stop.
+ */
 @Composable
 private fun Camera2QrScannerPreview(
+    retryKey: Int = 0,
     onDecoded: (String) -> Unit,
     onCameraError: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val surfaceView = remember { SurfaceView(context) }
-    val decodedOnce = remember { AtomicBoolean(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val surfaceView = remember(retryKey) { SurfaceView(context) }
+    val decodedOnce = remember(retryKey) { AtomicBoolean(false) }
+    var torchEnabled by remember(retryKey) { mutableStateOf(false) }
+    var hasTorch by remember(retryKey) { mutableStateOf(false) }
+    var applyTorchFn by remember(retryKey) { mutableStateOf<((Boolean) -> Unit)?>(null) }
 
     val scanTransition = rememberInfiniteTransition(label = "qrLaser")
     val laserProgress by scanTransition.animateFloat(
@@ -567,128 +632,243 @@ private fun Camera2QrScannerPreview(
         label = "laserY"
     )
 
-    DisposableEffect(surfaceView) {
+    DisposableEffect(surfaceView, lifecycleOwner, retryKey) {
+        val cameraLock = Any()
         val bgThread = HandlerThread("ft-qr-camera").apply { start() }
         val bgHandler = Handler(bgThread.looper)
         val disposed = AtomicBoolean(false)
+        val openingStarted = AtomicBoolean(false)
         var cameraDevice: CameraDevice? = null
         var captureSession: CameraCaptureSession? = null
         var imageReader: ImageReader? = null
         var lastScanMs = 0L
+        var activeSurface: AndroidSurface? = null
 
-        fun startCamera(previewSurface: AndroidSurface) {
-            if (disposed.get() || !previewSurface.isValid) return
-            try {
-                if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-                    onCameraError("Camera permission missing")
-                    return
-                }
-                val mgr = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
-                if (mgr == null) {
-                    onCameraError("Camera service unavailable")
-                    return
-                }
-                val backCam = mgr.cameraIdList.firstOrNull { id ->
-                    mgr.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) ==
-                        CameraCharacteristics.LENS_FACING_BACK
-                } ?: mgr.cameraIdList.firstOrNull()
-                if (backCam == null) {
-                    onCameraError("No camera available on this device")
-                    return
-                }
-
-                val reader = try {
-                    ImageReader.newInstance(1280, 720, ImageFormat.YUV_420_888, 2)
-                } catch (_: Exception) {
-                    ImageReader.newInstance(640, 480, ImageFormat.YUV_420_888, 2)
-                }
-                imageReader = reader
-                reader.setOnImageAvailableListener({ r ->
-                    if (disposed.get()) return@setOnImageAvailableListener
-                    val img = try { r.acquireLatestImage() } catch (_: Exception) { null }
-                        ?: return@setOnImageAvailableListener
-                    try {
-                        val now = System.currentTimeMillis()
-                        if (now - lastScanMs < 140L || decodedOnce.get() || img.planes.isEmpty()) return@setOnImageAvailableListener
-                        lastScanMs = now
-                        val yPlane = img.planes[0]
-                        val buf = yPlane.buffer
-                        val bytes = ByteArray(buf.remaining())
-                        buf.get(bytes)
-                        val decoded = QrCodeHelper.decodeFromYuvPlane(bytes, img.width, img.height, yPlane.rowStride)
-                        if (decoded != null && decodedOnce.compareAndSet(false, true)) {
-                            onDecoded(decoded)
-                        }
-                    } catch (_: Throwable) {
-                    } finally {
-                        try { img.close() } catch (_: Exception) {}
-                    }
-                }, bgHandler)
-
-                mgr.openCamera(backCam, object : CameraDevice.StateCallback() {
-                    override fun onOpened(camera: CameraDevice) {
-                        if (disposed.get() || !previewSurface.isValid) {
-                            try { camera.close() } catch (_: Exception) {}
-                            return
-                        }
-                        cameraDevice = camera
-                        try {
-                            @Suppress("DEPRECATION")
-                            camera.createCaptureSession(
-                                listOf(previewSurface, reader.surface),
-                                object : CameraCaptureSession.StateCallback() {
-                                    override fun onConfigured(session: CameraCaptureSession) {
-                                        if (disposed.get()) {
-                                            try { session.close() } catch (_: Exception) {}
-                                            return
-                                        }
-                                        captureSession = session
-                                        try {
-                                            val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                                                addTarget(previewSurface)
-                                                addTarget(reader.surface)
-                                                set(
-                                                    CaptureRequest.CONTROL_AF_MODE,
-                                                    CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
-                                                )
-                                                set(
-                                                    CaptureRequest.CONTROL_AE_MODE,
-                                                    CaptureRequest.CONTROL_AE_MODE_ON
-                                                )
-                                            }.build()
-                                            session.setRepeatingRequest(req, null, bgHandler)
-                                        } catch (_: Exception) {}
-                                    }
-                                    override fun onConfigureFailed(session: CameraCaptureSession) {
-                                        if (!disposed.get()) {
-                                            onCameraError("Camera preview configuration failed")
-                                        }
-                                    }
-                                },
-                                bgHandler
-                            )
-                        } catch (e: Exception) {
-                            if (!disposed.get()) {
-                                onCameraError("Camera session error: ${e.message}")
-                            }
-                        }
-                    }
-                    override fun onDisconnected(camera: CameraDevice) {
-                        try { camera.close() } catch (_: Exception) {}
-                    }
-                    override fun onError(camera: CameraDevice, error: Int) {
-                        try { camera.close() } catch (_: Exception) {}
-                        if (!disposed.get()) {
-                            onCameraError("Camera unavailable (error $error)")
-                        }
-                    }
-                }, bgHandler)
-            } catch (e: Throwable) {
-                if (!disposed.get()) {
-                    onCameraError("Camera error: ${e.message}")
+        fun postMainError(msg: String) {
+            if (!disposed.get()) {
+                mainHandler.post {
+                    if (!disposed.get()) onCameraError(msg)
                 }
             }
         }
+
+        fun closeCameraResourcesLocked() {
+            try { captureSession?.stopRepeating() } catch (_: Throwable) {}
+            try { captureSession?.close() } catch (_: Throwable) {}
+            captureSession = null
+            try { cameraDevice?.close() } catch (_: Throwable) {}
+            cameraDevice = null
+            try { imageReader?.close() } catch (_: Throwable) {}
+            imageReader = null
+            openingStarted.set(false)
+        }
+
+        fun closeCameraSafely() {
+            bgHandler.post {
+                synchronized(cameraLock) { closeCameraResourcesLocked() }
+            }
+        }
+
+        fun startCamera(previewSurface: AndroidSurface) {
+            if (disposed.get() || !previewSurface.isValid) return
+            if (!openingStarted.compareAndSet(false, true)) return
+            activeSurface = previewSurface
+
+            bgHandler.post {
+                if (disposed.get() || !previewSurface.isValid) {
+                    openingStarted.set(false)
+                    return@post
+                }
+                try {
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                        openingStarted.set(false)
+                        postMainError("Camera permission missing. Tap Allow Camera or enter the 6-digit code.")
+                        return@post
+                    }
+                    val mgr = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+                    if (mgr == null) {
+                        openingStarted.set(false)
+                        postMainError("Camera service unavailable on this device.")
+                        return@post
+                    }
+                    val camIds = try { mgr.cameraIdList } catch (_: Throwable) { emptyArray() }
+                    val backCam = camIds.firstOrNull { id ->
+                        try {
+                            mgr.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) ==
+                                CameraCharacteristics.LENS_FACING_BACK
+                        } catch (_: Throwable) { false }
+                    } ?: camIds.firstOrNull()
+
+                    if (backCam == null) {
+                        openingStarted.set(false)
+                        postMainError("No camera found. Use manual 6-digit code or gallery QR image.")
+                        return@post
+                    }
+
+                    val chars = try { mgr.getCameraCharacteristics(backCam) } catch (_: Throwable) { null }
+                    val flashAvail = chars?.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                    mainHandler.post { if (!disposed.get()) hasTorch = flashAvail }
+
+                    val supportedSizes = chars?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                        ?.getOutputSizes(ImageFormat.YUV_420_888)
+                    val chosen = supportedSizes
+                        ?.filter { it.width in 480..1280 && it.height in 360..960 }
+                        ?.minByOrNull { kotlin.math.abs(it.width - 960) + kotlin.math.abs(it.height - 720) }
+                        ?: supportedSizes?.minByOrNull { it.width * it.height }
+                    val readerW = chosen?.width ?: 640
+                    val readerH = chosen?.height ?: 480
+
+                    val reader = ImageReader.newInstance(readerW, readerH, ImageFormat.YUV_420_888, 2)
+                    synchronized(cameraLock) {
+                        if (disposed.get()) {
+                            reader.close()
+                            return@post
+                        }
+                        imageReader = reader
+                    }
+
+                    reader.setOnImageAvailableListener({ r ->
+                        if (disposed.get() || decodedOnce.get()) return@setOnImageAvailableListener
+                        val img = try { r.acquireLatestImage() } catch (_: Throwable) { null }
+                            ?: return@setOnImageAvailableListener
+                        try {
+                            val now = System.currentTimeMillis()
+                            if (now - lastScanMs < 150L || img.planes.isEmpty()) return@setOnImageAvailableListener
+                            lastScanMs = now
+                            val yPlane = img.planes[0]
+                            val buf = yPlane.buffer
+                            val bytes = ByteArray(buf.remaining())
+                            buf.get(bytes)
+                            val decoded = QrCodeHelper.decodeFromYuvPlane(
+                                yData = bytes,
+                                width = img.width,
+                                height = img.height,
+                                rowStride = yPlane.rowStride,
+                                pixelStride = yPlane.pixelStride
+                            )
+                            if (decoded != null && decodedOnce.compareAndSet(false, true)) {
+                                synchronized(cameraLock) { closeCameraResourcesLocked() }
+                                mainHandler.post {
+                                    if (!disposed.get()) onDecoded(decoded)
+                                }
+                            }
+                        } catch (_: Throwable) {
+                        } finally {
+                            try { img.close() } catch (_: Throwable) {}
+                        }
+                    }, bgHandler)
+
+                    mgr.openCamera(backCam, object : CameraDevice.StateCallback() {
+                        override fun onOpened(camera: CameraDevice) {
+                            synchronized(cameraLock) {
+                                if (disposed.get() || !previewSurface.isValid) {
+                                    try { camera.close() } catch (_: Throwable) {}
+                                    openingStarted.set(false)
+                                    return
+                                }
+                                cameraDevice = camera
+                            }
+                            try {
+                                val rSurface = imageReader?.surface ?: return
+                                @Suppress("DEPRECATION")
+                                camera.createCaptureSession(
+                                    listOf(previewSurface, rSurface),
+                                    object : CameraCaptureSession.StateCallback() {
+                                        override fun onConfigured(session: CameraCaptureSession) {
+                                            synchronized(cameraLock) {
+                                                if (disposed.get() || cameraDevice == null) {
+                                                    try { session.close() } catch (_: Throwable) {}
+                                                    return
+                                                }
+                                                captureSession = session
+                                            }
+                                            fun submitPreview(useTorch: Boolean) {
+                                                synchronized(cameraLock) {
+                                                    val cam = cameraDevice ?: return
+                                                    val sess = captureSession ?: return
+                                                    val rs = imageReader?.surface ?: return
+                                                    if (disposed.get() || !previewSurface.isValid) return
+                                                    try {
+                                                        val req = cam.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                                                            addTarget(previewSurface)
+                                                            addTarget(rs)
+                                                            set(
+                                                                CaptureRequest.CONTROL_AF_MODE,
+                                                                CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                                                            )
+                                                            set(
+                                                                CaptureRequest.CONTROL_AE_MODE,
+                                                                CaptureRequest.CONTROL_AE_MODE_ON
+                                                            )
+                                                            if (flashAvail) {
+                                                                set(
+                                                                    CaptureRequest.FLASH_MODE,
+                                                                    if (useTorch) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF
+                                                                )
+                                                            }
+                                                        }.build()
+                                                        sess.setRepeatingRequest(req, null, bgHandler)
+                                                    } catch (_: Throwable) {}
+                                                }
+                                            }
+                                            mainHandler.post {
+                                                if (!disposed.get()) {
+                                                    applyTorchFn = { enabled ->
+                                                        bgHandler.post { submitPreview(enabled) }
+                                                    }
+                                                }
+                                            }
+                                            submitPreview(false)
+                                        }
+
+                                        override fun onConfigureFailed(session: CameraCaptureSession) {
+                                            closeCameraSafely()
+                                            postMainError("Camera preview failed to start. Tap Retry or scan from gallery.")
+                                        }
+                                    },
+                                    bgHandler
+                                )
+                            } catch (e: Throwable) {
+                                closeCameraSafely()
+                                postMainError("Camera session error: ${e.message ?: "unknown"}")
+                            }
+                        }
+
+                        override fun onDisconnected(camera: CameraDevice) {
+                            synchronized(cameraLock) {
+                                try { camera.close() } catch (_: Throwable) {}
+                                closeCameraResourcesLocked()
+                            }
+                        }
+
+                        override fun onError(camera: CameraDevice, error: Int) {
+                            synchronized(cameraLock) {
+                                try { camera.close() } catch (_: Throwable) {}
+                                closeCameraResourcesLocked()
+                            }
+                            postMainError("Camera unavailable (code $error). Close other camera apps and tap Retry.")
+                        }
+                    }, bgHandler)
+                } catch (e: Throwable) {
+                    synchronized(cameraLock) { closeCameraResourcesLocked() }
+                    postMainError("Unable to open camera: ${e.message ?: "permission or hardware issue"}")
+                }
+            }
+        }
+
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> closeCameraSafely()
+                Lifecycle.Event.ON_RESUME -> {
+                    val s = activeSurface
+                    if (!disposed.get() && !decodedOnce.get() && s != null && s.isValid) {
+                        startCamera(s)
+                    }
+                }
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
 
         val callback = object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
@@ -696,7 +876,8 @@ private fun Camera2QrScannerPreview(
             }
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
             override fun surfaceDestroyed(holder: SurfaceHolder) {
-                disposed.set(true)
+                activeSurface = null
+                closeCameraSafely()
             }
         }
         surfaceView.holder.addCallback(callback)
@@ -706,18 +887,20 @@ private fun Camera2QrScannerPreview(
 
         onDispose {
             disposed.set(true)
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             surfaceView.holder.removeCallback(callback)
-            try { captureSession?.close() } catch (_: Exception) {}
-            try { cameraDevice?.close() } catch (_: Exception) {}
-            try { imageReader?.close() } catch (_: Exception) {}
-            bgThread.quitSafely()
+            applyTorchFn = null
+            bgHandler.post {
+                synchronized(cameraLock) { closeCameraResourcesLocked() }
+                bgThread.quitSafely()
+            }
         }
     }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(360.dp)
+            .height(340.dp)
             .clip(RoundedCornerShape(20.dp))
             .background(Color.Black),
         contentAlignment = Alignment.Center
@@ -726,10 +909,9 @@ private fun Camera2QrScannerPreview(
             factory = { surfaceView },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(360.dp)
+                .height(340.dp)
         )
 
-        // Glowing corner targeting viewfinder + moving laser beam
         Canvas(modifier = Modifier.fillMaxSize()) {
             val boxSide = minOf(size.width, size.height) * 0.68f
             val left = (size.width - boxSide) / 2f
@@ -740,20 +922,15 @@ private fun Camera2QrScannerPreview(
             val stroke = 4.dp.toPx()
             val bracketColor = SecondaryEmerald
 
-            // Top-left
             drawLine(bracketColor, Offset(left, top), Offset(left + corner, top), stroke, StrokeCap.Round)
             drawLine(bracketColor, Offset(left, top), Offset(left, top + corner), stroke, StrokeCap.Round)
-            // Top-right
             drawLine(bracketColor, Offset(right - corner, top), Offset(right, top), stroke, StrokeCap.Round)
             drawLine(bracketColor, Offset(right, top), Offset(right, top + corner), stroke, StrokeCap.Round)
-            // Bottom-left
             drawLine(bracketColor, Offset(left, bottom - corner), Offset(left, bottom), stroke, StrokeCap.Round)
             drawLine(bracketColor, Offset(left, bottom), Offset(left + corner, bottom), stroke, StrokeCap.Round)
-            // Bottom-right
             drawLine(bracketColor, Offset(right - corner, bottom), Offset(right, bottom), stroke, StrokeCap.Round)
             drawLine(bracketColor, Offset(right, bottom - corner), Offset(right, bottom), stroke, StrokeCap.Round)
 
-            // Animated horizontal laser line
             val laserY = top + 12f + (boxSide - 24f) * laserProgress
             drawLine(
                 color = PrimaryBlue.copy(alpha = 0.85f),
@@ -764,15 +941,38 @@ private fun Camera2QrScannerPreview(
             )
         }
 
+        if (hasTorch) {
+            Surface(
+                onClick = {
+                    val next = !torchEnabled
+                    torchEnabled = next
+                    applyTorchFn?.invoke(next)
+                },
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.65f),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp)
+            ) {
+                Text(
+                    text = if (torchEnabled) "Flash ON" else "Flash",
+                    color = if (torchEnabled) SecondaryEmerald else Color.White,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        }
+
         Surface(
             shape = RoundedCornerShape(999.dp),
-            color = Color.Black.copy(alpha = 0.60f),
+            color = Color.Black.copy(alpha = 0.65f),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 12.dp)
         ) {
             Text(
-                text = "Align sender's QR inside the green box",
+                text = "Align pairing QR inside the frame",
                 color = Color.White,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
