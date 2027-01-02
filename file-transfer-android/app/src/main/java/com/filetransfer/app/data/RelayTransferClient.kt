@@ -66,6 +66,7 @@ interface RelayListener {
     fun onRoomCreated(code: String)
     fun onPeerConnected(code: String, peerName: String)
     fun onE2eeEstablished(safetyCode: String) {}
+    fun onTrustGrantReceived(deviceId: String, name: String, os: String, token: String) {}
     fun onTransportRouteChanged(mode: String, routeLabel: String) {}
     fun onServerlessSignalReady(
         kind: String,
@@ -783,6 +784,47 @@ class RelayTransferClient(
         })
     }
 
+    @Volatile private var pendingTrustedAuth: PendingTrustedAuth? = null
+
+    private data class PendingTrustedAuth(
+        val deviceId: String,
+        val deviceName: String,
+        val os: String,
+        val trustToken: String
+    )
+
+    fun sendTrustGrant(deviceId: String, deviceName: String, os: String, token: String): Boolean {
+        val transport = activeTransport ?: return false
+        val session = e2eeSession ?: return false
+        if (!session.isEstablished || token.isBlank()) return false
+        sendPeerControl(transport, JSONObject().apply {
+            put("type", "TRUST_GRANT")
+            put("deviceId", deviceId)
+            put("deviceName", deviceName)
+            put("os", os)
+            put("token", token)
+        })
+        return true
+    }
+
+    fun connectTrustedStandby(
+        wsUrl: String,
+        deviceId: String,
+        deviceName: String,
+        os: String = "Android",
+        trustToken: String
+    ) {
+        pendingTrustedAuth = PendingTrustedAuth(deviceId, deviceName, os, trustToken)
+        connect(wsUrl, preserveQueuedSends = true) { t ->
+            sendJson(t, JSONObject().apply {
+                put("type", "trusted-connect-init")
+                put("deviceId", deviceId)
+                put("deviceName", deviceName)
+                put("os", os)
+            })
+        }
+    }
+
     fun acceptOffer(batchId: String) {
         val transport = activeTransport ?: return
         val offer = pendingOffers.remove(batchId) ?: return
@@ -1381,6 +1423,25 @@ class RelayTransferClient(
     private fun handleSignalingJson(transport: PeerTransport, raw: String) {
         val msg = try { JSONObject(raw) } catch (_: Exception) { return }
         when (msg.optString("type")) {
+            "trusted-challenge" -> {
+                val nonce = msg.optString("nonce", "")
+                val auth = pendingTrustedAuth ?: return
+                if (nonce.isBlank()) return
+                val proof = PeerE2eeSession.computeTrustProofHex(auth.trustToken, nonce)
+                sendJson(transport, JSONObject().apply {
+                    put("type", "trusted-connect-proof")
+                    put("deviceId", auth.deviceId)
+                    put("deviceName", auth.deviceName)
+                    put("os", auth.os)
+                    put("proof", proof)
+                })
+            }
+            "trusted-awaiting-host" -> {
+                val code = msg.optString("code", "")
+                if (code.length == 6) {
+                    currentRoomCode = code
+                }
+            }
             "room-created" -> {
                 val code = msg.optString("code")
                 currentRoomCode = code
@@ -1560,6 +1621,18 @@ class RelayTransferClient(
                 if (remoteCap > 0) {
                     negotiatedChunkBytes = minOf(remoteCap, transport.maxChunkBytes).coerceIn(16_384, 1_048_576)
                     activeWebRtcBridge?.negotiateMaxChunkBytes(remoteCap)
+                }
+            }
+            "TRUST_GRANT" -> {
+                val token = msg.optString("token", "")
+                val name = msg.optString("deviceName", "")
+                if (token.isNotBlank() && name.isNotBlank()) {
+                    listener.onTrustGrantReceived(
+                        deviceId = msg.optString("deviceId", ""),
+                        name = name,
+                        os = msg.optString("os", "Windows"),
+                        token = token
+                    )
                 }
             }
             "E2EE_HELLO" -> {

@@ -5,6 +5,8 @@ import android.net.Uri
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
 
 enum class BubbleStage {
     IDLE,
@@ -57,6 +59,17 @@ data class BubbleMediaItem(
     val filterTag: MyStuffFilter = if (isVideo) MyStuffFilter.VIDEOS else if (category == BubbleMediaCategory.FOLDERS) MyStuffFilter.FOLDERS else if (mimeType.startsWith("image/")) MyStuffFilter.IMAGES else MyStuffFilter.OTHER
 )
 
+data class TrustedDeviceRecord(
+    val id: String,
+    val name: String,
+    val os: String = "Windows",
+    val lastIp: String = "",
+    val lastPort: Int = 0,
+    val trustToken: String = "",
+    val favorite: Boolean = false,
+    val lastSeenAt: Long = System.currentTimeMillis()
+)
+
 data class BubbleSettings(
     val enabled: Boolean = true,
     val showInAppBubble: Boolean = false, // Removed unwanted always-on Fly Mini Share corner shortcut
@@ -67,9 +80,11 @@ data class BubbleSettings(
     val bubblePosYFraction: Float = 0.42f, // 0.08f..0.84f
     val animationsEnabled: Boolean = true,
     val autoReceivePaired: Boolean = false,
+    val autoConnectTrusted: Boolean = true,
     val receivePolicy: ReceivePolicy = ReceivePolicy.ASK_EVERY_TIME,
     val backgroundReceiving: Boolean = false,
     val trustedPeerNames: Set<String> = emptySet(),
+    val trustedDevices: List<TrustedDeviceRecord> = emptyList(),
     val notificationsEnabled: Boolean = true
 )
 
@@ -183,10 +198,57 @@ object BubbleSettingsStore {
     private const val KEY_POS_Y = "bubble_pos_y"
     private const val KEY_ANIM = "animations"
     private const val KEY_AUTO_RECV = "auto_receive_paired"
+    private const val KEY_AUTO_CONNECT = "auto_connect_trusted"
     private const val KEY_RECEIVE_POLICY = "receive_policy"
     private const val KEY_BG_RECEIVE = "background_receiving"
     private const val KEY_TRUSTED_PEERS = "trusted_peer_names"
+    private const val KEY_TRUSTED_DEVICES = "trusted_devices_json"
     private const val KEY_NOTIF = "notifications"
+
+    private fun parseTrustedDevices(raw: String?): List<TrustedDeviceRecord> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val name = o.optString("name").trim()
+                    if (name.isEmpty()) continue
+                    add(
+                        TrustedDeviceRecord(
+                            id = o.optString("id").ifBlank { name.lowercase() },
+                            name = name,
+                            os = o.optString("os", "Windows"),
+                            lastIp = o.optString("lastIp", ""),
+                            lastPort = o.optInt("lastPort", 0),
+                            trustToken = o.optString("trustToken", ""),
+                            favorite = o.optBoolean("favorite", false),
+                            lastSeenAt = o.optLong("lastSeenAt", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    private fun serializeTrustedDevices(list: List<TrustedDeviceRecord>): String {
+        val arr = JSONArray()
+        list.take(20).forEach { d ->
+            arr.put(JSONObject().apply {
+                put("id", d.id)
+                put("name", d.name)
+                put("os", d.os)
+                put("lastIp", d.lastIp)
+                put("lastPort", d.lastPort)
+                put("trustToken", d.trustToken)
+                put("favorite", d.favorite)
+                put("lastSeenAt", d.lastSeenAt)
+            })
+        }
+        return arr.toString()
+    }
 
     fun load(context: Context): BubbleSettings {
         val prefs = try {
@@ -204,9 +266,11 @@ object BubbleSettingsStore {
             bubblePosYFraction = prefs.getFloat(KEY_POS_Y, 0.42f).coerceIn(0.08f, 0.84f),
             animationsEnabled = prefs.getBoolean(KEY_ANIM, true),
             autoReceivePaired = prefs.getBoolean(KEY_AUTO_RECV, false),
+            autoConnectTrusted = prefs.getBoolean(KEY_AUTO_CONNECT, true),
             receivePolicy = ReceivePolicy.fromName(prefs.getString(KEY_RECEIVE_POLICY, null)),
             backgroundReceiving = prefs.getBoolean(KEY_BG_RECEIVE, false),
             trustedPeerNames = prefs.getStringSet(KEY_TRUSTED_PEERS, emptySet())?.toSet() ?: emptySet(),
+            trustedDevices = parseTrustedDevices(prefs.getString(KEY_TRUSTED_DEVICES, null)),
             notificationsEnabled = prefs.getBoolean(KEY_NOTIF, true)
         )
     }
@@ -223,9 +287,11 @@ object BubbleSettingsStore {
                 .putFloat(KEY_POS_Y, settings.bubblePosYFraction.coerceIn(0.08f, 0.84f))
                 .putBoolean(KEY_ANIM, settings.animationsEnabled)
                 .putBoolean(KEY_AUTO_RECV, settings.autoReceivePaired)
+                .putBoolean(KEY_AUTO_CONNECT, settings.autoConnectTrusted)
                 .putString(KEY_RECEIVE_POLICY, settings.receivePolicy.name)
                 .putBoolean(KEY_BG_RECEIVE, settings.backgroundReceiving)
                 .putStringSet(KEY_TRUSTED_PEERS, settings.trustedPeerNames)
+                .putString(KEY_TRUSTED_DEVICES, serializeTrustedDevices(settings.trustedDevices))
                 .putBoolean(KEY_NOTIF, settings.notificationsEnabled)
                 .apply()
         } catch (_: Throwable) {

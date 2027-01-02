@@ -205,13 +205,28 @@ class PeerE2eeSession(private val roomCode: String) {
         }
 
         private fun buildIv(prefix4: ByteArray, domain: Byte, seq: Long): ByteArray {
-            val tail = ByteBuffer.allocate(8).putLong(seq).array()
             return ByteArray(12).apply {
-                System.arraycopy(prefix4, 0, this, 0, 4)
+                this[0] = prefix4[0]
+                this[1] = prefix4[1]
+                this[2] = prefix4[2]
+                this[3] = prefix4[3]
                 this[4] = domain
-                // Use lower 7 bytes of seq (supports up to 72 quadrillion chunks with zero loss in JS 53-bit ints too)
-                System.arraycopy(tail, 1, this, 5, 7)
+                // Lower 7 bytes of seq written directly (zero ByteBuffer allocation per chunk!)
+                for (i in 0..6) {
+                    this[11 - i] = ((seq ushr (i * 8)) and 0xFFL).toByte()
+                }
             }
+        }
+
+        fun generateTrustTokenHex(): String {
+            val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+            return bytes.joinToString("") { "%02x".format(it) }
+        }
+
+        fun computeTrustProofHex(trustToken: String, nonce: String): String {
+            val mac = Mac.getInstance("HmacSHA256")
+            mac.init(SecretKeySpec(trustToken.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+            return mac.doFinal(nonce.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
         }
 
         fun hkdfSha256(ikm: ByteArray, salt: ByteArray, info: ByteArray, length: Int): ByteArray {

@@ -367,13 +367,13 @@
 }
 
 .bs-preview-card {
-  width: min(260px, calc(100vw - 48px));
-  height: min(260px, calc(100vw - 48px));
-  border-radius: 24px;
-  padding: 10px;
-  background: rgba(255, 255, 255, 0.24);
-  border: 1.5px solid rgba(255, 255, 255, 0.65);
-  box-shadow: 0 32px 72px -16px rgba(10, 20, 48, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  width: 148px;
+  height: 148px;
+  border-radius: 26px;
+  padding: 14px;
+  background: rgba(15, 23, 42, 0.56);
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  box-shadow: 0 28px 64px -16px rgba(10, 20, 48, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.65);
   backdrop-filter: blur(26px) saturate(185%);
   -webkit-backdrop-filter: blur(26px) saturate(185%);
   display: flex;
@@ -382,14 +382,15 @@
 }
 
 .bs-preview-media {
-  width: 100%;
-  height: 100%;
+  width: 116px;
+  height: 116px;
   border-radius: 16px;
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
   background: linear-gradient(135deg, rgba(37, 99, 235, 0.25), rgba(56, 189, 248, 0.3));
+  box-shadow: 0 8px 22px rgba(2, 6, 23, 0.35);
   color: #ffffff;
 }
 
@@ -397,6 +398,7 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+  image-rendering: auto;
   display: block;
 }
 

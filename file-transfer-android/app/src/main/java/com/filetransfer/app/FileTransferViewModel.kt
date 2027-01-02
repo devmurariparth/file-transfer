@@ -618,6 +618,31 @@ class FileTransferViewModel(
                         _events.tryEmit(UiEvent.ShowToastAndSnackbar("Cancelled: $it"))
                     }
                 }
+
+                override fun onTrustGrantReceived(deviceId: String, name: String, os: String, token: String) {
+                    val app = appContext ?: return
+                    val cur = _uiState.value.bubbleSettings
+                    val id = deviceId.ifBlank { "${os}_$name".lowercase().replace(Regex("[^a-z0-9]+"), "_") }
+                    val updatedList = buildList {
+                        add(
+                            com.filetransfer.app.data.TrustedDeviceRecord(
+                                id = id,
+                                name = name,
+                                os = os,
+                                trustToken = token,
+                                favorite = cur.trustedDevices.firstOrNull { it.id == id }?.favorite ?: false,
+                                lastSeenAt = System.currentTimeMillis()
+                            )
+                        )
+                        addAll(cur.trustedDevices.filterNot { it.id == id || it.name.equals(name, ignoreCase = true) })
+                    }.take(20)
+                    val nextNames = cur.trustedPeerNames + name
+                    val nextSettings = cur.copy(trustedPeerNames = nextNames, trustedDevices = updatedList)
+                    BubbleSettingsStore.save(app, nextSettings)
+                    relayClient?.trustedPeerNames = nextNames
+                    _uiState.update { it.copy(bubbleSettings = nextSettings) }
+                    _events.tryEmit(UiEvent.ShowToastAndSnackbar("One-time pairing saved for $name"))
+                }
             }
         )
         relayClient?.bubbleAutoReceivePaired = loadedBubbleSettings.autoReceivePaired
@@ -1443,6 +1468,47 @@ class FileTransferViewModel(
 
     fun onConnectToNearbyPeer(peer: DiscoveredNearbyPeer) {
         onCloseQuickConnect()
+        if (peer.isStandby) {
+            val trustedRec = _uiState.value.bubbleSettings.trustedDevices.firstOrNull {
+                it.trustToken.isNotBlank() && it.name.equals(peer.name, ignoreCase = true)
+            }
+            val client = relayClient
+            if (trustedRec != null && client != null && peer.ip.isNotBlank() && peer.port > 0) {
+                discoveryJob?.cancel()
+                discoveryJob = null
+                stopLocalHosting(preserveJoinedHotspot = false)
+                acquireTransferLocks()
+                val myName = _uiState.value.accountProfile?.displayName
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifEmpty { "Android Device" }
+                _uiState.update {
+                    it.copy(
+                        activeReceiveCode = null,
+                        generatedCode = null,
+                        mode = TransferMode.RECEIVING,
+                        inputError = null,
+                        isDiscoveringLocal = false,
+                        statusBannerMessage = "One-tap trusted reconnect to ${peer.name}..."
+                    )
+                }
+                client.connectTrustedStandby(
+                    wsUrl = peer.wsUrl,
+                    deviceId = trustedRec.id,
+                    deviceName = myName,
+                    os = "Android",
+                    trustToken = trustedRec.trustToken
+                )
+                return
+            } else {
+                _events.tryEmit(
+                    UiEvent.ShowToastAndSnackbar(
+                        "Pair once with QR or 6-digit code on ${peer.name} to enable one-tap reconnect."
+                    )
+                )
+                onOpenQuickConnect(0)
+                return
+            }
+        }
         onConnectionCodeChanged(peer.code)
         val ssid = peer.hotspotSsid
         val pass = peer.hotspotPassphrase
@@ -2368,21 +2434,50 @@ class FileTransferViewModel(
 
     fun onBubbleUpdateSettings(settings: BubbleSettings) {
         val app = appContext ?: return
-        BubbleSettingsStore.save(app, settings)
-        relayClient?.bubbleAutoReceivePaired = settings.autoReceivePaired
-        relayClient?.receivePolicy = settings.receivePolicy
-        relayClient?.trustedPeerNames = settings.trustedPeerNames
-        _uiState.update { it.copy(bubbleSettings = settings) }
-        if (!settings.enabled || !settings.systemOverlayEnabled) {
+        val prev = _uiState.value.bubbleSettings
+        var finalSettings = settings
+        val activePeer = _uiState.value.connectedPeerName
+        if (!activePeer.isNullOrBlank()) {
+            val wasTrusted = prev.trustedPeerNames.any { it.equals(activePeer, ignoreCase = true) }
+            val nowTrusted = settings.trustedPeerNames.any { it.equals(activePeer, ignoreCase = true) }
+            if (!wasTrusted && nowTrusted) {
+                val token = com.filetransfer.app.data.PeerE2eeSession.generateTrustTokenHex()
+                val myName = _uiState.value.accountProfile?.displayName
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifEmpty { "Android Device" }
+                val peerId = "android_${activePeer}".lowercase().replace(Regex("[^a-z0-9]+"), "_").take(64)
+                relayClient?.sendTrustGrant(peerId, myName, "Android", token)
+                val rec = com.filetransfer.app.data.TrustedDeviceRecord(
+                    id = peerId,
+                    name = activePeer,
+                    os = "Windows",
+                    trustToken = token,
+                    lastSeenAt = System.currentTimeMillis()
+                )
+                finalSettings = settings.copy(
+                    trustedDevices = (listOf(rec) + settings.trustedDevices.filterNot { it.name.equals(activePeer, ignoreCase = true) }).take(20)
+                )
+            } else if (wasTrusted && !nowTrusted) {
+                finalSettings = settings.copy(
+                    trustedDevices = settings.trustedDevices.filterNot { it.name.equals(activePeer, ignoreCase = true) }
+                )
+            }
+        }
+        BubbleSettingsStore.save(app, finalSettings)
+        relayClient?.bubbleAutoReceivePaired = finalSettings.autoReceivePaired
+        relayClient?.receivePolicy = finalSettings.receivePolicy
+        relayClient?.trustedPeerNames = finalSettings.trustedPeerNames
+        _uiState.update { it.copy(bubbleSettings = finalSettings) }
+        if (!finalSettings.enabled || !finalSettings.systemOverlayEnabled) {
             FloatingBubbleService.stop(app)
-        } else if (settings.systemOverlayEnabled && canDrawOverlaysCompat(app)) {
+        } else if (finalSettings.systemOverlayEnabled && canDrawOverlaysCompat(app)) {
             FloatingBubbleService.start(app)
         }
-        if (settings.backgroundReceiving) {
+        if (finalSettings.backgroundReceiving) {
             com.filetransfer.app.service.TransferKeepAliveService.startOrUpdate(
                 app,
                 "FILE TRANSFER Ready",
-                "Background receiving enabled (${settings.receivePolicy.label})"
+                "Background receiving enabled (${finalSettings.receivePolicy.label})"
             )
         } else if (_uiState.value.activeTransferCount == 0 && _uiState.value.connectedPeerName == null) {
             com.filetransfer.app.service.TransferKeepAliveService.stop(app)

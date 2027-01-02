@@ -286,8 +286,20 @@ object BubbleMediaRepository {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 context.contentResolver.loadThumbnail(item.uri, Size(maxPx, maxPx), null)
             } else if (item.mimeType.startsWith("image/")) {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 context.contentResolver.openInputStream(item.uri)?.use { stream ->
-                    val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                    BitmapFactory.decodeStream(stream, null, bounds)
+                }
+                val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+                var sample = 1
+                while (maxDim / sample > maxPx * 2) {
+                    sample *= 2
+                }
+                context.contentResolver.openInputStream(item.uri)?.use { stream ->
+                    val opts = BitmapFactory.Options().apply {
+                        inSampleSize = sample.coerceAtLeast(1)
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
+                    }
                     BitmapFactory.decodeStream(stream, null, opts)
                 }
             } else {

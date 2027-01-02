@@ -1582,18 +1582,18 @@ fun BubbleReceiverOverlay(
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = Color.White.copy(alpha = 0.24f),
-                    border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.65f)),
+                    shape = RoundedCornerShape(26.dp),
+                    color = Color(0xCC0F172A),
+                    border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.55f)),
                     shadowElevation = 18.dp,
-                    modifier = Modifier.size(210.dp)
+                    modifier = Modifier.size(144.dp)
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(8.dp)
+                            .padding(14.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(PrimaryBlue.copy(alpha = 0.28f)),
+                            .background(PrimaryBlue.copy(alpha = 0.25f)),
                         contentAlignment = Alignment.Center
                     ) {
                         if (previewBmp != null) {
@@ -1601,7 +1601,7 @@ fun BubbleReceiverOverlay(
                                 bitmap = previewBmp.asImageBitmap(),
                                 contentDescription = overlayState.fileName,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier.size(108.dp).clip(RoundedCornerShape(14.dp))
                             )
                         } else {
                             Icon(
@@ -1610,7 +1610,7 @@ fun BubbleReceiverOverlay(
                                 ),
                                 contentDescription = null,
                                 tint = Color.White,
-                                modifier = Modifier.size(54.dp)
+                                modifier = Modifier.size(48.dp)
                             )
                         }
                     }
@@ -1853,6 +1853,9 @@ fun BubbleSettingsDialog(
                 }
                 SettingSwitchRow("Auto-Receive (Trusted Paired Only)", settings.autoReceivePaired) {
                     onUpdateSettings(settings.copy(autoReceivePaired = it))
+                }
+                SettingSwitchRow("Auto-Connect Trusted Devices", settings.autoConnectTrusted) {
+                    onUpdateSettings(settings.copy(autoConnectTrusted = it))
                 }
                 SettingSwitchRow("Transfer Notifications", settings.notificationsEnabled) {
                     onUpdateSettings(settings.copy(notificationsEnabled = it))

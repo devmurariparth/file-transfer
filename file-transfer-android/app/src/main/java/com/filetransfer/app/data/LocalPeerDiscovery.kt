@@ -40,7 +40,8 @@ data class DiscoveredNearbyPeer(
     val source: String = "Wi-Fi LAN",
     val rssi: Int? = null,
     val hotspotSsid: String? = null,
-    val hotspotPassphrase: String? = null
+    val hotspotPassphrase: String? = null,
+    val isStandby: Boolean = false
 ) {
     val wsUrl: String get() = "ws://$ip:$port"
     val proximityLabel: String
@@ -719,13 +720,15 @@ class LocalPeerDiscovery(private val context: Context) {
                         "ios" -> "iPhone / iPad LAN"
                         else -> "Wi-Fi LAN"
                     }
+                    val isStandby = parts.getOrNull(6) == "standby"
                     DiscoveredNearbyPeer(
                         code = code,
                         name = parts[3].ifBlank { "Nearby Device" },
                         avatar = AvatarChoice.fromId(parts[4]),
                         ip = sourceIp,
                         port = port,
-                        source = sourceLabel
+                        source = sourceLabel,
+                        isStandby = isStandby
                     )
                 }
                 parts.size == 3 && parts[0] == "FT1" -> {

@@ -5,7 +5,9 @@ import com.filetransfer.app.data.BubbleMediaRepository
 import com.filetransfer.app.data.BubbleOverlayUiState
 import com.filetransfer.app.data.BubbleStage
 import com.filetransfer.app.data.BubbleStateEngine
+import com.filetransfer.app.data.LocalPeerDiscovery
 import com.filetransfer.app.data.MyStuffFilter
+import com.filetransfer.app.data.PeerE2eeSession
 import com.filetransfer.app.data.QrCodeHelper
 import com.filetransfer.app.data.ReceivePolicy
 import org.junit.Assert.assertEquals
@@ -135,5 +137,30 @@ class BubbleShareStateMachineTest {
         assertEquals(ReceivePolicy.PAIRED_ONLY, ReceivePolicy.fromName("PAIRED_ONLY"))
         assertEquals(ReceivePolicy.LOCAL_NETWORK, ReceivePolicy.fromName("LOCAL_NETWORK"))
         assertEquals(ReceivePolicy.OFF, ReceivePolicy.fromName("OFF"))
+    }
+
+    @Test
+    fun `standby FT2 beacon parses cleanly and HMAC-SHA256 trust proofs verify deterministically`() {
+        val standby = LocalPeerDiscovery.parseBeaconText("FT2|000000|38450|WIN-PC|boy_beard|win|standby", "192.168.1.10")
+        assertNotNull(standby)
+        assertTrue(standby?.isStandby == true)
+        assertEquals("WIN-PC", standby?.name)
+        assertEquals(38450, standby?.port)
+
+        val active = LocalPeerDiscovery.parseBeaconText("FT2|482910|41000|OnePlus 12|boy_beard|1", "192.168.1.42")
+        assertNotNull(active)
+        assertFalse(active?.isStandby == true)
+
+        val tok1 = PeerE2eeSession.generateTrustTokenHex()
+        val tok2 = PeerE2eeSession.generateTrustTokenHex()
+        assertEquals(64, tok1.length)
+        assertTrue(tok1 != tok2)
+
+        val p1 = PeerE2eeSession.computeTrustProofHex(tok1, "nonce_abc")
+        val p2 = PeerE2eeSession.computeTrustProofHex(tok1, "nonce_abc")
+        val pWrong = PeerE2eeSession.computeTrustProofHex(tok2, "nonce_abc")
+        assertEquals(64, p1.length)
+        assertEquals(p1, p2)
+        assertTrue(p1 != pWrong)
     }
 }
